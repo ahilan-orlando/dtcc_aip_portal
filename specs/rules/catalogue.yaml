@@ -1,0 +1,32 @@
+# MOP check catalogue v0 (spec §7). Severities and params are defaults for Ops to tune (assumption A8).
+version: 0
+rules:
+  # ---- G1 Order Intake ----
+  - {id: G1-01, gate: G1, name: Account open and unrestricted in B&R, severity: BLOCK}
+  - {id: G1-02, gate: G1, name: Product on approved ALT shelf and in security master, severity: BLOCK}
+  - {id: G1-03, gate: G1, name: Duplicate order, severity: BLOCK, params: {lookbackBusinessDays: 5}}
+  - {id: G1-04, gate: G1, name: Amount meets fund minimum / increment, severity: WARN}
+  - {id: G1-05, gate: G1, name: Subscription / redemption window open (AIP 062), severity: WARN}
+  - {id: G1-06, gate: G1, name: Redemption within available position, severity: BLOCK}
+  - {id: G1-07, gate: G1, name: New registration required (025/026 tracking), severity: INFO}
+  - {id: G1-08, gate: G1, name: Investor eligibility flags present, severity: WARN, placeholder: PLACEHOLDER-07}
+  - {id: G1-09, gate: G1, name: Funding / cash availability, severity: WARN, placeholder: PLACEHOLDER-08}
+  - {id: G1-10, gate: G1, name: Cancel/NIGO after release requires downstream cancel, severity: BLOCK}
+  # ---- G2 Activity & Settlement ----
+  - {id: G2-01, gate: G2, name: Matched to exactly one pending Trade Order, severity: BLOCK}
+  - {id: G2-02, gate: G2, name: Activity type consistent with order type, severity: BLOCK}
+  - {id: G2-03, gate: G2, name: Amount within tolerance, severity: BLOCK, params: {absTolerance: 0.01, bpsTolerance: 0}}
+  - {id: G2-04, gate: G2, name: Shares x NAV approx amount, severity: WARN, params: {bpsTolerance: 5}}
+  - {id: G2-05, gate: G2, name: Settlement and debit/credit indicators consistent with side, severity: BLOCK}
+  - {id: G2-06, gate: G2, name: Settlement date as expected, severity: WARN}
+  - {id: G2-07, gate: G2, name: Account / fund account matches registration, severity: BLOCK}
+  - {id: G2-08, gate: G2, name: AIP 070 amount equals approved amount, severity: BLOCK}
+  - {id: G2-09, gate: G2, name: AIP response deadline risk, severity: INFO}
+  - {id: G2-10, gate: G2, name: Duplicate / re-sent activity, severity: BLOCK}
+  - {id: G2-11, gate: G2, name: Re-confirmation changed business fields after approval, severity: BLOCK}
+  # ---- G3 Position Recon ----
+  - {id: G3-01, gate: G3, name: Quantity AIP 052 vs internal within tolerance, severity: BLOCK, params: {qtyTolerance: 0.0001}}
+  - {id: G3-02, gate: G3, name: Value / NAV vs internal, severity: WARN}
+  - {id: G3-03, gate: G3, name: Position on one side only, severity: BLOCK}
+  - {id: G3-04, gate: G3, name: Break explained by open G2 case, severity: INFO, action: TAG_TIMING}
+  - {id: G3-05, gate: G3, name: Escrow vs final fund position (64/67), severity: WARN}

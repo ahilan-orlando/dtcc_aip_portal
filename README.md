@@ -1,0 +1,42 @@
+# DTCC AIP Middle-Office Portal (MOP)
+
+A middle-office gating portal for ALT orders. It gives Operations a single view across CAIS, DTCC AIP activity and positions, the internal Trade System and Books & Records. Ops can **approve each item before** downstream systems create, complete or reconcile it.
+
+> Status: **plan and specs only.** No application code yet. This repo follows a *spec-first* approach: contracts, rules and acceptance criteria are written under `specs/` before any code.
+
+## The three gates
+
+| Gate | Checks | Releases |
+|---|---|---|
+| **G1 Order Intake** | CAIS create / cancel / NIGO events | Pending Trade Order creation / cancellation |
+| **G2 Activity & Settlement** | AIP 050 / 007 / 070 records | B&R order completion; AIP 054 Ack / 055 Reject |
+| **G3 Position Recon** | AIP 052 vs internal Positions vs B&R | Accepted position or break ticket |
+
+## Repository layout
+
+```
+docs/
+  MOP_Design_Spec_and_Dev_Plan.md   design spec, dev plan, archival, scale path
+  diagrams/MOP_Component_Diagram.drawio
+  adr/                              architecture decision records
+specs/
+  openapi/mop-v1.yaml               Gate Decision API (public contract for UI and future vendor)
+  asyncapi/mop-events.yaml          inbound CAIS + outbound MOP events
+  schemas/canonical/                canonical Order / Activity / Position / Case schemas
+  reference/aip-activity-types.csv  AIP 050 type codes → flow class / MOP category
+  rules/catalogue.yaml              G1 / G2 / G3 check catalogue
+  features/*.feature                Gherkin acceptance criteria, tagged by FR id
+  db/migrations/                    Oracle DDL (Flyway)
+  placeholders/README.md            inputs still to be supplied
+  fixtures/                         golden files (AIP, CAIS) – to come
+```
+
+## Planned stack
+Java 25 / Spring Boot (modular monolith) · Spring Batch · Kafka · Oracle · React + TypeScript.
+
+## Inputs still needed
+See [`specs/placeholders/README.md`](specs/placeholders/README.md): the CAIS order event format, the internal Pending Orders, Positions, Trade Order and B&R APIs, and the DTCC AIP data dictionary record layouts.
+
+## Next steps
+1. Fill in the placeholders and confirm the assumptions (spec §15).
+2. Phase 1: read-only "shadow" single pane (spec §13).

@@ -1,0 +1,45 @@
+asyncapi: 3.0.0
+info:
+  title: MOP events
+  version: 0.1.0-draft
+  description: Inbound CAIS order events (format pending, PLACEHOLDER-01) and outbound MOP events (spec §9.6).
+channels:
+  caisOrderEvents:
+    address: cais.order.events
+    description: Existing topic fed by the CAIS poller. MOP consumes with group mop-g1.
+    messages:
+      caisOrderEvent:
+        payload:
+          type: object
+          description: "⟦PLACEHOLDER-01⟧ Replace with the CAIS schema. Assumed minimum fields shown (spec §4.1)."
+          properties:
+            eventId: {type: string}
+            eventType: {type: string, enum: [ORDER_CREATED, ORDER_CANCELLED, ORDER_NIGO]}
+            eventTs: {type: string, format: date-time}
+            caisOrderId: {type: string}
+            accountNumber: {type: string}
+            securityId: {type: string}
+            orderType: {type: string}
+            amount: {type: number}
+            nigoReasonCodes: {type: array, items: {type: string}}
+  orderReleased:
+    address: mop.order.released
+    description: Approved G1 items. The existing Trade Order consumer is re-pointed here; payload is the original CAIS envelope plus MOP headers.
+    messages:
+      orderReleased:
+        headers: {type: object, properties: {mopCaseId: {type: string}, mopDecisionId: {type: string}, idempotencyKey: {type: string}}}
+        payload: {$ref: '#/channels/caisOrderEvents/messages/caisOrderEvent/payload'}
+  activityReleased:
+    address: mop.activity.released
+    messages:
+      activityReleased: {payload: {type: object, description: Canonical activity plus decision reference}}
+  caseStateChanged:
+    address: mop.case.state-changed
+    messages:
+      caseStateChanged:
+        payload: {type: object, properties: {caseId: {type: string}, gate: {type: string}, from: {type: string}, to: {type: string}, ts: {type: string, format: date-time}}}
+operations:
+  consumeCais: {action: receive, channel: {$ref: '#/channels/caisOrderEvents'}}
+  publishOrderReleased: {action: send, channel: {$ref: '#/channels/orderReleased'}}
+  publishActivityReleased: {action: send, channel: {$ref: '#/channels/activityReleased'}}
+  publishCaseStateChanged: {action: send, channel: {$ref: '#/channels/caseStateChanged'}}

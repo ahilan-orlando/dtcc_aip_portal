@@ -1,0 +1,167 @@
+openapi: 3.1.0
+info:
+  title: MOP Gate Decision API
+  version: 0.1.0-draft
+  description: |
+    The public contract for the MOP Ops Portal and any future external middle-office vendor (spec §10.3, §11).
+    The UI may only call operations tagged `public`.
+servers:
+  - url: /mop/v1
+tags:
+  - {name: public}
+  - {name: admin}
+paths:
+  /cases:
+    get:
+      tags: [public]
+      operationId: listCases
+      parameters:
+        - {name: gate, in: query, schema: {$ref: '#/components/schemas/Gate'}}
+        - {name: state, in: query, schema: {$ref: '#/components/schemas/CaseState'}}
+        - {name: slaRisk, in: query, schema: {type: string, enum: [GREEN, AMBER, RED, BREACHED]}}
+        - {name: assignee, in: query, schema: {type: string}}
+        - {name: cursor, in: query, schema: {type: string}}
+        - {name: limit, in: query, schema: {type: integer, default: 50, maximum: 200}}
+      responses:
+        '200': {description: Page of cases, content: {application/json: {schema: {$ref: '#/components/schemas/CasePage'}}}}
+  /cases/{caseId}:
+    get:
+      tags: [public]
+      operationId: getCase
+      parameters: [{$ref: '#/components/parameters/CaseId'}]
+      responses:
+        '200':
+          description: Case with evidence
+          headers: {ETag: {schema: {type: string}}}
+          content: {application/json: {schema: {$ref: '#/components/schemas/CaseDetail'}}}
+        '404': {$ref: '#/components/responses/Problem'}
+  /cases/{caseId}/claim:
+    post:
+      tags: [public]
+      operationId: claimCase
+      parameters: [{$ref: '#/components/parameters/CaseId'}]
+      responses: {'204': {description: Claimed}, '409': {$ref: '#/components/responses/Problem'}}
+  /cases/{caseId}/decisions:
+    post:
+      tags: [public]
+      operationId: decideCase
+      parameters:
+        - {$ref: '#/components/parameters/CaseId'}
+        - {name: If-Match, in: header, required: true, schema: {type: string}}
+        - {name: Idempotency-Key, in: header, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/DecisionRequest'}}}
+      responses:
+        '201': {description: Decision recorded, content: {application/json: {schema: {$ref: '#/components/schemas/Decision'}}}}
+        '409': {$ref: '#/components/responses/Problem'}
+        '412': {$ref: '#/components/responses/Problem'}
+        '422': {$ref: '#/components/responses/Problem'}
+  /cases/{caseId}/links:
+    post:
+      tags: [public]
+      operationId: linkRecords
+      parameters: [{$ref: '#/components/parameters/CaseId'}]
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [targetRef], properties: {targetRef: {type: string}, comment: {type: string}}}}}}
+      responses: {'201': {description: Linked}}
+  /cases/{caseId}/comments:
+    post:
+      tags: [public]
+      operationId: addComment
+      parameters: [{$ref: '#/components/parameters/CaseId'}]
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [text], properties: {text: {type: string}}}}}}
+      responses: {'201': {description: Added}}
+  /lifecycles:
+    get:
+      tags: [public]
+      operationId: searchLifecycles
+      parameters: [{name: q, in: query, required: true, description: CAIS order id, Trade Order id, AIP control number, account or security id, schema: {type: string}}]
+      responses: {'200': {description: Matches}}
+  /lifecycles/{lifecycleId}:
+    get:
+      tags: [public]
+      operationId: getLifecycle
+      parameters: [{name: lifecycleId, in: path, required: true, schema: {type: string}}]
+      responses: {'200': {description: Golden record and timeline}}
+  /accounts/{accountNo}/positions/recon:
+    get:
+      tags: [public]
+      operationId: getPositionRecon
+      parameters: [{name: accountNo, in: path, required: true, schema: {type: string}}]
+      responses: {'200': {description: AIP 052 vs internal vs B&R, plus projected position}}
+  /dashboard/summary:
+    get:
+      tags: [public]
+      operationId: getDashboard
+      responses: {'200': {description: Counts by gate/state, SLA risk, file arrival, settlement SD-3..SD}}
+  /admin/policies:
+    get: {tags: [admin], operationId: listPolicies, responses: {'200': {description: Gate policies}}}
+    put: {tags: [admin], operationId: proposePolicyChange, description: Creates a pending change requiring checker approval, responses: {'202': {description: Pending approval}}}
+components:
+  parameters:
+    CaseId: {name: caseId, in: path, required: true, schema: {type: string}}
+  responses:
+    Problem:
+      description: RFC 9457 problem
+      content: {application/problem+json: {schema: {$ref: '#/components/schemas/Problem'}}}
+  schemas:
+    Gate: {type: string, enum: [G1, G2, G3]}
+    CaseState:
+      type: string
+      enum: [RECEIVED, ENRICHING, CHECKED, PENDING_REVIEW, PENDING_CHECKER, ON_HOLD, APPROVED, REJECTED, SUPERSEDED,
+             RELEASING, RELEASED, RELEASE_FAILED, CONFIRMED_DOWNSTREAM, RESPONSE_SENT, EXPIRED]
+    CaseSummary:
+      type: object
+      properties:
+        caseId: {type: string}
+        gate: {$ref: '#/components/schemas/Gate'}
+        caseType: {type: string, examples: [ORDER_CREATE, ORDER_CANCEL, ORDER_NIGO, ACTIVITY, UNMATCHED_ACTIVITY, POSITION_BREAK]}
+        state: {$ref: '#/components/schemas/CaseState'}
+        clean: {type: boolean}
+        accountNo: {type: string}
+        securityId: {type: string}
+        amount: {type: number}
+        slaDueTs: {type: string, format: date-time}
+        assignee: {type: string}
+    CasePage:
+      type: object
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/CaseSummary'}}
+        nextCursor: {type: string}
+    CaseDetail:
+      allOf:
+        - {$ref: '#/components/schemas/CaseSummary'}
+        - type: object
+          properties:
+            lifecycleId: {type: string}
+            checks: {type: array, items: {$ref: '#/components/schemas/CheckResult'}}
+            evidence: {type: array, description: Source snapshots shown to the decision maker, items: {type: object, properties: {source: {type: string}, recordType: {type: string}, capturedTs: {type: string, format: date-time}, payload: {type: object}}}}
+            decisions: {type: array, items: {$ref: '#/components/schemas/Decision'}}
+    CheckResult:
+      type: object
+      properties:
+        ruleId: {type: string}
+        ruleVersion: {type: integer}
+        outcome: {type: string, enum: [PASS, FAIL, NOT_APPLICABLE]}
+        severity: {type: string, enum: [BLOCK, WARN, INFO]}
+        detail: {type: object}
+    DecisionRequest:
+      type: object
+      required: [action]
+      properties:
+        action: {type: string, enum: [APPROVE, REJECT, HOLD, RETURN]}
+        reasonCode: {type: string}
+        comment: {type: string}
+        acknowledgedWarnings: {type: array, items: {type: string}}
+    Decision:
+      type: object
+      properties:
+        decisionId: {type: string}
+        action: {type: string}
+        role: {type: string, enum: [MAKER, CHECKER, SYSTEM_POLICY]}
+        actorId: {type: string}
+        actorType: {type: string, enum: [INTERNAL_USER, VENDOR, SYSTEM_POLICY]}
+        decidedTs: {type: string, format: date-time}
+    Problem:
+      type: object
+      properties: {type: {type: string}, title: {type: string}, status: {type: integer}, detail: {type: string}}
