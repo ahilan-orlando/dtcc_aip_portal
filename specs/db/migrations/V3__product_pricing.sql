@@ -1,37 +1,5 @@
--- V2: AIP landing (generic) + product, announcement, pricing and security identifiers (purpose-built).
--- Design: docs/tdd/TDD-001-Product-Announcement-and-Pricing.md §5, decision ADR-005. Draft for review.
-
--- ---------- L1 Landing: every AIP record of every type (ADR-005 step 1) ----------
-CREATE TABLE mop_aip_record (
-  record_id       VARCHAR2(36)  NOT NULL,
-  file_id         VARCHAR2(36)  NOT NULL REFERENCES mop_file_ingest(file_id),
-  line_no         NUMBER(9)     NOT NULL,
-  record_type     CHAR(3)       NOT NULL,            -- AIP record code, e.g. 060, 061, 050
-  raw_text        VARCHAR2(4000) NOT NULL,           -- record as received
-  business_date   DATE          NOT NULL,
-  cycle           VARCHAR2(3)   NOT NULL,
-  curation_status VARCHAR2(12)  NOT NULL
-                  CHECK (curation_status IN ('PENDING','DEFERRED','CURATED','PARSE_FAILED','IGNORED')),
-  layout_version  VARCHAR2(10),
-  parse_error     VARCHAR2(4000),
-  landed_ts       TIMESTAMP DEFAULT SYSTIMESTAMP NOT NULL,
-  curated_ts      TIMESTAMP,
-  CONSTRAINT pk_aip_record PRIMARY KEY (record_id, business_date),
-  CONSTRAINT uq_aip_record_line UNIQUE (file_id, line_no, business_date)
-) PARTITION BY RANGE (business_date) INTERVAL (NUMTOYMINTERVAL(1,'MONTH'))
-  (PARTITION p0 VALUES LESS THAN (DATE '2027-01-01'));
-CREATE INDEX ix_aip_record_work ON mop_aip_record (record_type, curation_status) LOCAL;
-
--- Layout registry: which record types are curated, and with which layout version.
-CREATE TABLE mop_aip_layout (
-  record_type     CHAR(3)      NOT NULL,
-  layout_version  VARCHAR2(10) NOT NULL,
-  processing_group NUMBER(1)   NOT NULL,             -- AIP group: 1=061, 2=062/063, 3=052/060/050, 4=orders
-  curate_enabled  CHAR(1)      DEFAULT 'N' NOT NULL CHECK (curate_enabled IN ('Y','N')),
-  layout_ref      VARCHAR2(200) NOT NULL,            -- specs/schemas/aip/<type>.yaml
-  effective_from  DATE         NOT NULL,
-  CONSTRAINT pk_aip_layout PRIMARY KEY (record_type, layout_version)
-);
+-- V3: Feature 2, Product & Pricing curated tables (purpose-built). Design: docs/tdd/TDD-002-Product-and-Pricing-Curation.md §7, ADR-005.
+-- Draft for review. Enabling curation: UPDATE mop_aip_layout SET curate_enabled='Y' WHERE record_type IN ('060','061','062','063');
 
 -- ---------- L2 Curated: securities and identifiers ----------
 CREATE TABLE mop_security (

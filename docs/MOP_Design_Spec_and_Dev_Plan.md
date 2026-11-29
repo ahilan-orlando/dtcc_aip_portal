@@ -705,7 +705,7 @@ All three are driven from `MOP_RELEASE_OUTBOX` (§9.5), so release is idempotent
 
 ### 18.7 Data additions (Oracle)
 
-> Superseded in detail by **TDD-001** §5 and **ADR-005**: AIP records are landed in one generic table, then curated into purpose-built tables. The xref is held as an identifier table (`mop_security_identifier`) rather than the column-per-id layout below. The table below is kept as the logical view.
+> Superseded in detail by **TDD-001** (generic store), **TDD-002** §7 (curated product and price) and **ADR-005**: AIP records are landed in one generic table, then curated into purpose-built tables. The xref is held as an identifier table (`mop_security_identifier`) rather than the column-per-id layout below. The table below is kept as the logical view.
 
 | Table | Purpose |
 |---|---|

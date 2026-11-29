@@ -23,7 +23,9 @@ docs/
   MOP_Design_Spec_and_Dev_Plan.md   design spec, dev plan, archival, scale path
   diagrams/MOP_Component_Diagram.drawio
   adr/                              architecture decision records
-  tdd/TDD-001-Product-Announcement-and-Pricing.md   technical design for the first slice
+  tdd/TDD-001-AIP-Generic-Store.md                  Feature 1: fetch and land every AIP record (generic store)
+  tdd/TDD-002-Product-and-Pricing-Curation.md       Feature 2: product and price curation, G4 / G5 gates, SRPM
+  tdd/img/                                          rendered diagrams (PNG) for viewers without Mermaid
 specs/
   openapi/mop-v1.yaml               Gate Decision API (public contract for UI and future vendor)
   asyncapi/mop-events.yaml          inbound CAIS + outbound MOP events
@@ -45,12 +47,13 @@ See [`specs/placeholders/README.md`](specs/placeholders/README.md): the CAIS ord
 ## Delivery order
 The build follows the AIP record processing groups, so reference data comes first (spec §13):
 
-1. Security xref + **G4 Product & Announcement** (AIP 061 / 062 / 063)
-2. **G5 Pricing** (AIP 060)
+0. **Generic AIP store**: fetch and land every record (Feature 1, TDD-001)
+1. Security xref + **G4 Product & Announcement** (AIP 061 / 062 / 063) (Feature 2, TDD-002)
+2. **G5 Pricing** (AIP 060) (Feature 2, TDD-002)
 3. **G3 Position Recon** (AIP 052, valued with approved prices)
 4. **G2 Activity & Settlement** (AIP 050 / 070)
 5. **G1 Order Intake** (CAIS orders)
 
 ## Next steps
 1. Fill in the placeholders and confirm the assumptions (spec §15). Product and pricing inputs come first (PLACEHOLDER-09 to 13).
-2. Phase 1: platform foundation, AIP parser, security xref and G4.
+2. Feature 1: generic AIP store (TDD-001), then Feature 2: product and pricing (TDD-002).

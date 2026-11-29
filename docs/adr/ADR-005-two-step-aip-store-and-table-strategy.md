@@ -2,7 +2,7 @@
 
 - Status: Proposed
 - Date: 2026-11-28
-- Context documents: `docs/tdd/TDD-001-Product-Announcement-and-Pricing.md` §5; spec v0.3 §13 and §18
+- Context documents: `docs/tdd/TDD-001-AIP-Generic-Store.md` (Feature 1, step 1), `docs/tdd/TDD-002-Product-and-Pricing-Curation.md` §7 (Feature 2, step 2); spec v0.3 §13 and §18
 
 ## Context
 We are starting small, with product announcements (AIP 061/062/063) and pricing (AIP 060). We already know which record and activity types come next (spec §13):
@@ -21,9 +21,10 @@ Every Records Output file mixes all of these. Two questions need an answer befor
 
 ## Decision
 
-### 1. Store in two steps
+### 1. Store in two steps, delivered as two features
 - **Step 1, Land**: every AIP record of every type is stored as received in one **generic** table, `mop_aip_record` (file id, line number, record type, raw text, business date, cycle, `curation_status`). The raw file is kept in object storage. Step 1 checks only file integrity, never business rules.
-- **Step 2, Curate**: record types that a live gate needs are parsed by a layout-driven parser into **purpose-built** tables. All other types stay `DEFERRED` in landing until their phase starts.
+- Step 1 is delivered first, on its own, as **Feature 1** (TDD-001). It goes live before any parsing exists.
+- **Step 2, Curate** (**Feature 2**, TDD-002): record types that a live gate needs are parsed by a layout-driven parser into **purpose-built** tables. All other types stay `DEFERRED` in landing until their phase starts.
 
 ### 2. Purpose-built curated tables, with two controlled generic parts
 - Curated tables are designed per **business entity**: security, product version, announcement, contact, price candidate, approved price. Later: activity, position, settlement, order event.

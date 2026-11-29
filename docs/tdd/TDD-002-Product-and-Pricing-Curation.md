@@ -1,14 +1,15 @@
-# TDD-001: Product Announcement & Pricing (first slice)
+# TDD-002: Feature 2, Product & Pricing curation and gates
 
 | | |
 |---|---|
 | Status | Draft for review |
 | Date | 28 Nov 2026 |
 | Parent spec | `docs/MOP_Design_Spec_and_Dev_Plan.md` v0.3, §13 Phases 1-2 and §18 |
+| Depends on | **TDD-001 Feature 1: AIP Generic Store** (fetch, raw files, generic landing) |
 | Decisions | ADR-005 (two-step store, generic landing + purpose-built curated tables) |
-| Scope | AIP 061 Security General Profile, 062 Security Announcement, 063 Security Contact, 060 Valuation; security xref; gates G4 and G5; publishing to SRPM |
+| Scope | Curate AIP 061 Security General Profile, 062 Security Announcement, 063 Security Contact and 060 Valuation from the generic store into purpose-built tables; security xref; gates G4 and G5; publishing to SRPM |
 
-> `⟦PLACEHOLDER-xx⟧` markers refer to the spec's placeholder list. Field-level AIP layouts (PLACEHOLDER-09) are not in the supplied PDFs, so parsers are **layout-driven** (§4.3) and the layout files are filled in when the DTCC data dictionary arrives.
+> `⟦PLACEHOLDER-xx⟧` markers refer to the spec's placeholder list. Field-level AIP layouts (PLACEHOLDER-09) are not in the supplied PDFs, so parsers are **layout-driven** (§6.2) and the layout files are filled in when the DTCC data dictionary arrives.
 
 ---
 
@@ -18,54 +19,226 @@
 1. Product and price data from AIP reaches SRPM only after it passes a gate: G4 for products and announcements, G5 for prices.
 2. Every AIP security is translated from the 16-byte NSCC Security Issue Number to the firm CUSIP / ISIN / SRPM id.
 3. Ops has one place to review product changes, offering windows and daily prices, with a price coverage view before the valuation cut-off.
-4. The ingestion and storage foundation is built so the later phases (positions, activity, settlement, orders) plug in with no rework.
 
-**Non-goals for this slice**
-- Orders (G1), activity and settlement (G2), position recon (G3). Their record types are **landed but not curated** (§5).
-- Choosing the SRPM integration path. All three adapters are designed; one is built once SRPM decides (§8).
-- An external vendor UI.
+**Non-goals**
+- Fetching and landing files (Feature 1, TDD-001).
+- Orders (G1), activity and settlement (G2), position recon (G3). Their records stay `DEFERRED` in the generic store.
+- Choosing the SRPM path. All three adapters are designed; one is built once SRPM decides (§9).
 
 ---
 
-## 2. Context
+## 2. AIP sequencing and timing for product and price
+
+### 2.1 Order of processing
+AIP processes record groups in order (DTCC AIP Implementation Guide, "Processing Orders of Records"): **Group 1** 061 → **Group 2** 062, 063 → **Group 3** 060 (with 052, 050) → **Group 4** orders. J3 curates in the same order: by business date, then cycle, then group, then line. Within a file, a new fund's 061 is always handled before its 062/063, and those before its 060.
+
+AIP needs a cache refresh after a 061/062/063 update, so a change processed in one cycle is only validated against from the next cycle. MOP follows the same principle: an approved product or window change applies to records curated after the approval, not to records already checked.
+
+If a 060 arrives for a security MOP does not yet know (for example, the 061 came before Feature 2 went live and was not back-filled), the price is held under an `XREF_UNRESOLVED` case and re-checked automatically once the security is mapped (§8).
+
+### 2.2 Pricing day (production, ET)
+```mermaid
+gantt
+    title Pricing day: AIP cycles, MOP jobs and SRPM cut-off (ET, illustrative)
+    dateFormat HH:mm
+    axisFormat %H:%M
+    section AIP Records Output (060, 061-063 can arrive in any cycle)
+    C1  :milestone, 06:10, 0m
+    C2  :milestone, 09:10, 0m
+    C3  :milestone, 11:10, 0m
+    C4  :milestone, 12:10, 0m
+    C5  :milestone, 14:10, 0m
+    C6  :milestone, 16:10, 0m
+    C7  :milestone, 17:10, 0m
+    C98 :milestone, 19:00, 0m
+    section MOP Feature 1 (fetch + land)
+    after each cycle, +10 to +60 min :active, 06:20, 820m
+    section MOP Feature 2
+    J3 curate + G4/G5 checks after each landing :06:25, 815m
+    J7 coverage (7 AM then hourly)           :07:00, 660m
+    Ops price review                             :crit, 07:00, 630m
+    J5 cut-off warning (cut-off minus 30 min)    :milestone, 17:30, 0m
+    J5 valuation cut-off (TBD, PLACEHOLDER-13)   :milestone, 18:00, 0m
+    J4 releases to SRPM (continuous, file extract at set times) :06:30, 690m
+    J6 SRPM read-back                            :milestone, 20:00, 0m
+```
+The cut-off time is a placeholder (shown at 18:00 only for illustration). If the valuation cut-off falls **before C98 (19:00)**, prices that arrive in C98 are applied in the next valuation run; G5 treats them as next-day candidates or restatements. This needs confirming with whoever runs the valuation (open item 3).
+
+---
+
+## 3. Component view
 
 ```mermaid
 flowchart LR
-  AIP[DTCC AIP SFTP<br/>Records Output 0046<br/>PROD 02530046 / PSE 02980046] --> FETCH
-  subgraph MOP-batch
-    FETCH[Job 1 Fetch] --> LAND[Job 2 Land<br/>step 1 store]
-    LAND --> CUR[Job 3 Curate<br/>step 2 store]
-    CUR --> GATE[Case creation + checks]
-    CUTOFF[Job 5 Price cut-off]
-    RECON[Job 6 SRPM read-back]
+  subgraph F1 [Feature 1: generic store]
+    LANDTBL[(mop_aip_record<br/>DEFERRED / PENDING)]
+    REG[Layout registry<br/>060-063 curate = Y]
   end
-  subgraph MOP-service
-    API[Gate Decision API]
-    WF[Case workflow / maker-checker]
-    OUT[Outbox relay - Job 4]
+  subgraph mopbatch [mop-batch]
+    J3[J3 aipCurate<br/>layout-driven parser + mappers]
+    J5[J5 priceCutoff]
+    J6[J6 srpmReadback]
+    J7[J7 priceCoverage]
+    J4[J4 srpmRelease<br/>outbox relay]
   end
-  GATE --> WF
-  UI[React Ops Portal] --> API --> WF
-  WF --> OUT --> SRPM[(SRPM product catalog<br/>file / API / Kafka)]
-  SRPM -. id lookup .-> CUR
-  POS[Internal Positions API] -. held securities .-> CUR
-  OBJ[(Object storage<br/>raw files)]
-  FETCH --> OBJ
-  ORA[(Oracle MOP schema)]
-  LAND --> ORA
-  CUR --> ORA
+  subgraph mopservice [mop-service]
+    XREF[Security xref service]
+    REF[Refdata module<br/>product SCD2, announcements, G4 checks]
+    PRC[Pricing module<br/>candidates, golden price, G5 checks]
+    GATE[Gate core<br/>cases, maker-checker, policy, audit]
+    API[Gate Decision API /mop/v1]
+  end
+  UI[React Ops Portal<br/>product diff, calendar, xref,<br/>price grid, coverage]
+  CUR[(Oracle curated + decisioned<br/>mop_security, mop_security_identifier,<br/>mop_product_version, mop_announcement,<br/>mop_price_candidate, mop_price_approved)]
+  OUTBOX[(mop_release_outbox)]
+  SRPM[(SRPM product catalog<br/>file / API / Kafka)]
+  POSAPI[Internal Positions API<br/>held securities]
+
+  LANDTBL --> J3
+  REG --> J3
+  J3 --> XREF
+  XREF -. lookup by NSCC id .-> SRPM
+  J3 --> REF
+  J3 --> PRC
+  REF --> GATE
+  PRC --> GATE
+  REF --> CUR
+  PRC --> CUR
+  XREF --> CUR
+  UI --> API --> GATE
+  GATE -- approved --> OUTBOX
+  OUTBOX --> J4 --> SRPM
+  J7 --> POSAPI
+  J7 --> PRC
+  J5 --> PRC
+  J6 --> SRPM
+  J6 --> CUR
 ```
 
 ---
 
-## 3. Components and code layout
+## 4. Sequence diagrams
+
+### 4.1 Curation in AIP group order, with xref
+```mermaid
+sequenceDiagram
+    autonumber
+    participant J3 as J3 aipCurate
+    participant L as mop_aip_record (landing)
+    participant P as Layout parser
+    participant X as Xref service
+    participant S as SRPM lookup
+    participant R as Refdata / Pricing
+    participant G as Gate core
+    J3->>L: read PENDING ordered by date, cycle, group, line
+    L-->>J3: 061 (group 1), 063 + 062 (group 2), 060 (group 3)
+    loop each record, in that order
+        J3->>P: parse(raw_text, layout v)
+        alt parse error
+            P-->>J3: error
+            J3->>L: PARSE_FAILED + INGEST_EXCEPTION case
+        else parsed
+            P-->>J3: typed fields
+            J3->>X: resolve(NSCC SIN / series SIN)
+            alt known
+                X-->>J3: security_id
+            else unknown
+                X->>S: findByNsccSin
+                alt SRPM knows it
+                    S-->>X: CUSIP / ISIN / SRPM id
+                    X-->>J3: security_id (identifiers ACTIVE, source SRPM_LOOKUP)
+                else not found
+                    X-->>J3: security_id (UNRESOLVED) + XREF_UNRESOLVED case
+                end
+            end
+            J3->>R: write curated row (product version / announcement / contact / price candidate)
+            R->>G: open case + run G4 or G5 checks
+            J3->>L: CURATED
+        end
+    end
+```
+
+### 4.2 Product change through G4 to SRPM
+```mermaid
+sequenceDiagram
+    autonumber
+    participant R as Refdata module
+    participant G as Gate core
+    participant OPS as Ops maker / checker
+    participant O as Outbox
+    participant J4 as J4 srpmRelease
+    participant SR as SRPM
+    R->>R: diff new 061 vs current product version
+    R->>G: PRODUCT_UPDATE case, checks G4-01..08
+    OPS->>G: maker approves (sees field diff)
+    OPS->>G: checker approves (different user)
+    G->>R: make new version current (SCD2)
+    G->>O: insert SRPM_PRODUCT release (idempotency key caseId:decisionId)
+    J4->>O: claim pending (SKIP LOCKED)
+    J4->>SR: publish product (incl. NSCC ids as information)
+    SR-->>J4: ack
+    J4->>O: CONFIRMED
+```
+
+### 4.3 Daily price through G5 to SRPM before cut-off
+```mermaid
+sequenceDiagram
+    autonumber
+    participant J3 as J3 aipCurate
+    participant PR as Pricing module
+    participant G as Gate core
+    participant OPS as Ops
+    participant O as Outbox
+    participant J4 as J4 srpmRelease
+    participant SR as SRPM
+    participant J5 as J5 priceCutoff
+    J3->>PR: 060 candidate (security, as-of, NAV, ACTUAL)
+    PR->>PR: G5-01..10: xref, band vs last approved, stale, basis, corroboration (052 / 050-74)
+    alt clean and policy AUTO_IF_CLEAN
+        PR->>G: auto-approve (actor SYSTEM_POLICY)
+    else exception (out of band, estimated, restatement...)
+        PR->>G: PRICE case PENDING_REVIEW (sorted by held market value)
+        OPS->>G: approve / reject (checker if restatement or large impact)
+    end
+    G->>PR: write mop_price_approved (APPROVED)
+    G->>O: SRPM_PRICE release
+    J4->>SR: publish price
+    SR-->>J4: ack
+    Note over J5: cut-off minus 30 min: warn on held securities with no price
+    J5->>PR: at cut-off, missing prices
+    PR->>PR: STALE_CARRY_FORWARD = last approved value
+    PR->>O: SRPM_PRICE release (stale flagged)
+    PR->>G: PRICE_MISSING case + supervisor alert
+```
+
+### 4.4 Restatement (back-dated or actual replacing estimated)
+```mermaid
+sequenceDiagram
+    autonumber
+    participant PR as Pricing module
+    participant POS as Positions API
+    participant G as Gate core
+    participant OPS as Maker / checker
+    participant O as Outbox
+    PR->>PR: candidate for a past as-of date or ACTUAL over ESTIMATED
+    PR->>POS: holdings for the security on that date
+    PR->>G: PRICE_RESTATEMENT case + impact (accounts x change in market value)
+    OPS->>G: maker approves
+    OPS->>G: checker approves
+    G->>PR: approved row -> RESTATED, new row APPROVED
+    G->>O: SRPM_PRICE release (correction)
+```
+
+---
+
+## 5. Components and code layout
 
 One Maven multi-module repo, two deployables (`mop-service`, `mop-batch`) sharing modules. Java 25, Spring Boot, Spring Batch 5, Spring Modulith (or ArchUnit) to enforce module boundaries.
 
 | Module | Contents | Deployed in |
 |---|---|---|
 | `mop-common` | Canonical model (Product, Announcement, Price, SecurityXref), ids, clock/calendar, problem types | both |
-| `mop-aip-ingest` | SFTP fetch, file control, landing writer, layout-driven record parser, layout registry | batch |
+| `mop-aip-ingest` | From Feature 1 (fetch, land). Feature 2 adds the layout-driven record parser | batch |
 | `mop-refdata` | Security xref, product versioning (SCD2), announcement, contact, G4 checks | both |
 | `mop-pricing` | Price candidates, golden-price selection, G5 checks, tolerance bands, cut-off, coverage | both |
 | `mop-gate-core` | Case, check result, decision, maker-checker, gate policy, audit, outbox (shared with later gates) | both |
@@ -75,54 +248,39 @@ One Maven multi-module repo, two deployables (`mop-service`, `mop-batch`) sharin
 
 ---
 
-## 4. Batch design
+---
 
-All jobs use a Spring Batch `JobRepository` in Oracle (schema `MOP_BATCH`), so every run is restartable and visible. Singleton scheduling uses ShedLock on Oracle, so only one `mop-batch` instance runs a job at a time.
+## 6. Batch design
 
-### 4.1 Schedule
-AIP production output cycles (ET, Mon-Fri) `[AIP aip119]`: C1 06:10, C2 09:10, C3 11:10, C4 12:10, C5 14:10, C6 16:10, C7 17:10, C98 19:00; Saturday C98 05:10. Records Output is produced in **every** cycle.
+Feature 2 adds jobs J3-J7 to `mop-batch`. J1 Fetch, J2 Land and J8 Housekeeping come from Feature 1 (TDD-001).
 
+### 6.1 Jobs
 | Job | Trigger | Purpose |
 |---|---|---|
-| **J1 `aipFetch`** | Each cycle + 10 min, then retry every 10 min up to +60 min | Pull Records Output files from SFTP |
-| **J2 `aipLand`** | Chained after J1 (one run per file) | Step 1 store: validate file, split into records, land raw |
-| **J3 `aipCurate`** | Chained after J2; also on demand ("re-parse") | Step 2 store: parse in-scope record types, curate, xref, create cases, run checks |
-| **J4 `srpmRelease`** | Every 1 min (outbox relay); file adapter also at fixed extract times | Publish approved products / prices to SRPM |
-| **J5 `priceCutoff`** | Daily at valuation cut-off ⟦PLACEHOLDER-13⟧ minus 30 min (warning) and at cut-off | Stale carry-forward, missing-price cases, final extract |
-| **J6 `srpmReadback`** | Daily after SRPM load, ⟦time TBD⟧ | Confirm SRPM holds approved values; open mismatch cases |
+| **J3 `aipCurate`** | Chained after each J2 landing; also on demand (re-parse, back-fill) | Parse 060-063, curate, xref, create cases, run checks |
+| **J4 `srpmRelease`** | Every 1 min (outbox relay); file adapter also at set extract times | Publish approved products / prices to SRPM |
+| **J5 `priceCutoff`** | Valuation cut-off ⟦PLACEHOLDER-13⟧ minus 30 min (warning) and at cut-off | Stale carry-forward, missing-price cases, final extract |
+| **J6 `srpmReadback`** | Daily after SRPM load ⟦time TBD⟧ | Confirm SRPM holds approved values; open mismatch cases |
 | **J7 `priceCoverage`** | 07:00 ET and hourly to cut-off | Held-but-unpriced list from the Positions API (PLACEHOLDER-04) |
-| **J8 `housekeeping`** | Nightly | Partition maintenance, landing purge, archive hand-off (spec §16) |
 
-### 4.2 J1 Fetch
-- Lists the SFTP inbox for the Records Output product id of the environment (PSE 02980046 in lower environments, PROD 02530046).
-- Downloads to a temp area, computes SHA-256, and **writes the file unchanged to object storage** (§6.1) *before* any parsing.
-- Inserts `mop_file_ingest` (unique on SHA-256, so a re-delivered file is detected and skipped).
-- Alerts if no file has arrived by cycle + 60 min (FR-46).
-
-### 4.3 J2 Land (store step 1)
-- Reads the file line by line (`FlatFileItemReader`, chunk 1,000).
-- Validates file control: header/trailer present, record counts match ⟦exact control fields per PLACEHOLDER-09⟧. A failed file control marks the file `CONTROL_FAILED`. Nothing is curated from that file, and Ops is alerted.
-- Each record is written to the generic landing table `mop_aip_record` with: file id, line number, **record type** (the 3-digit AIP record code), raw text, received timestamp, business date, cycle, `curation_status`.
-- `curation_status` is set from the layout registry: `PENDING` for in-scope types (060, 061, 062, 063), **`DEFERRED` for every other type** (050, 052, 005-007, 070-072, reminders…). Deferred records are kept, so later phases can curate history without re-fetching.
-- Idempotency: unique key (`file_id`, `line_no`).
-
-### 4.4 J3 Curate (store step 2)
-- Reads `mop_aip_record` where `curation_status = 'PENDING'`, ordered by AIP processing group: **061 → 063/062 → 060**. This mirrors AIP's own group order, so a new product exists before its announcement or price is processed.
+### 6.2 J3 Curate (store step 2)
+- When this feature goes live, the layout registry sets `curate_enabled = 'Y'` for 060-063. Landed rows of those types move from `DEFERRED` to `PENDING` (including the history Feature 1 has already landed, which can be back-filled on request).
+- Reads `PENDING` rows in **(business date, cycle, processing group, line number)** order, i.e. **061 → 062/063 → 060**. This mirrors AIP's own group order, so a new product exists before its announcement or price is processed. Rows from a `CONTROL_FAILED` file are skipped.
 - **Layout-driven parser**: each record type has a layout file `specs/schemas/aip/<type>.yaml` (field name, start, length, type, required, code list). One generic `FixedWidthRecordParser` turns raw text into a typed map; a small per-type mapper turns that into the canonical object. A new record type needs a layout file plus a mapper, not a new parser.
 - `layout_version` is stored on each curated row. When DTCC changes a layout, a new version is added and J3 can **re-parse** landed records from the raw text.
 - Parse error on one record → that record goes `PARSE_FAILED` with the error, an `INGEST_EXCEPTION` case opens, and the rest of the file carries on.
 - After parsing: xref resolution (§7) → curated write (§5.2) → case creation and G4/G5 checks → `curation_status = CURATED`.
 - Chunk size 500, `faultTolerant()` with skip on `RecordParseException` (skips are logged as cases, never silently dropped).
 
-### 4.5 J4 SRPM release
+### 6.3 J4 SRPM release
 - Reads `mop_release_outbox` rows with target `SRPM_PRODUCT` / `SRPM_PRICE` and status `PENDING`, using `SELECT … FOR UPDATE SKIP LOCKED`.
 - Calls the configured adapter (§8). Success → `SENT`; adapter ack → `CONFIRMED`. Failure → retry with back-off (1, 5, 15, 60 min), then `FAILED` with an Ops alert.
 - File adapter: J4 groups pending price rows into one extract per scheduled time instead of sending one at a time.
 
-### 4.6 J5 Price cut-off
+### 6.4 J5 Price cut-off
 At cut-off minus 30 min: warn on every held security without an approved price for today (coverage dashboard turns amber). At cut-off: for each held security still missing a price, write `mop_price_approved` with `status = STALE_CARRY_FORWARD` (the last approved value), queue it for SRPM, open or refresh a `PRICE_MISSING` case and alert supervisors. Approvals made after cut-off are released as corrections for the next valuation run.
 
-### 4.7 Volumes and timing
+### 6.5 Volumes
 | Item | Estimate (assumption, to be confirmed against PSE files) |
 |---|---|
 | Securities on AIP for the firm | hundreds to low thousands |
@@ -133,17 +291,17 @@ At cut-off minus 30 min: warn on every held security without an approved price f
 
 ---
 
-## 5. Database design (Oracle)
+## 7. Database design (Oracle)
 
-### 5.1 Layers
+### 7.1 Layers
 | Layer | Purpose | Tables | Retention (hot) |
 |---|---|---|---|
-| **L0 Raw file** | Exact bytes received | object storage, indexed by `mop_file_ingest` | file kept per archive policy (spec §16) |
-| **L1 Landing (generic)** | One row per AIP record, every type | `mop_aip_record` | 90 days in Oracle, then partition drop (raw file remains the evidence) |
+| **L0 Raw file** (Feature 1) | Exact bytes received | object storage, indexed by `mop_file_ingest` | per archive policy (spec §16) |
+| **L1 Landing, generic** (Feature 1) | One row per AIP record, every type | `mop_aip_record` | 90 days, then partition drop |
 | **L2 Curated (purpose-built)** | Typed, validated business data for in-scope types | `mop_security`, `mop_security_identifier`, `mop_product_version`, `mop_announcement`, `mop_security_contact`, `mop_price_candidate` | per spec §16 (≥ 1 year hot) |
 | **L3 Decisioned** | What Ops approved and what was sent to SRPM | `mop_price_approved`, plus shared `mop_case`, `mop_check_result`, `mop_decision`, `mop_release_outbox`, `mop_audit_log` (V1) | per spec §16 |
 
-### 5.2 Curated tables (summary; DDL in `specs/db/migrations/V2__product_pricing.sql`)
+### 7.2 Curated tables (summary; DDL in `specs/db/migrations/V3__product_pricing.sql`)
 | Table | Shape | Key points |
 |---|---|---|
 | `mop_security` | One row per AIP security (anchor) | Surrogate `security_id`; `security_kind` FUND / SERIES / ESCROW; `parent_security_id` for series and escrow links |
@@ -155,7 +313,7 @@ At cut-off minus 30 min: warn on every held security without an approved price f
 | `mop_price_approved` | Golden price | PK (`security_id`, `as_of_date`, `price_type`); status APPROVED / STALE_CARRY_FORWARD / RESTATED; decision id; SRPM sent/confirmed timestamps; interval-partitioned |
 | `mop_price_tolerance` | Bands by product type or security | versioned, maker-checker |
 
-### 5.3 Generic or purpose-built? (assessment)
+### 7.3 Generic or purpose-built? (assessment)
 | Criterion | Generic (one table / EAV or JSON for all) | Purpose-built (typed table per business entity) |
 |---|---|---|
 | Price maths, uniqueness, constraints | Weak: values in strings/JSON; uniqueness of (security, date, type) hard to enforce | **Strong**: NUMBER(20,8), PK, check constraints |
@@ -174,7 +332,7 @@ At cut-off minus 30 min: warn on every held security without an approved price f
 
 See **ADR-005** for the rule applied to future record and activity types.
 
-### 5.4 Should the store be split into two steps? (evaluation)
+### 7.4 Should the store be split into two steps? (evaluation)
 | | Single step (parse straight into curated tables) | **Two steps (land raw, then curate)** |
 |---|---|---|
 | Bad record handling | One bad line can fail the whole file or be lost | Bad line isolated (`PARSE_FAILED`), rest of file proceeds |
@@ -186,10 +344,9 @@ See **ADR-005** for the rule applied to future record and activity types.
 | Cost | Fewer tables, one job | One more table and job; extra storage of ~10-30 MB/day, purged after 90 days |
 | Latency | Lowest | Seconds more per file; irrelevant against cycle spacing of 1-2 hours |
 
-**Recommendation: two steps.** The extra cost is small. The benefits are most of what makes the later phases cheap and the price data defensible. Step 1 (J2) must never reject data for business reasons; it only checks file integrity. All business validation happens in step 2 (J3) and the gates.
+**Recommendation: two steps.** The extra cost is small. The benefits are most of what makes the later phases cheap and the price data defensible. Step 1 (J2, Feature 1) must never reject data for business reasons; it only checks file integrity. All business validation happens in step 2 (J3, this feature) and the gates.
 
-### 5.5 Partitioning, indexes, retention
-- `mop_aip_record`: interval partition by `business_date` (monthly); local index on (`record_type`, `curation_status`); purge by dropping partitions older than 90 days (J8), after confirming the raw file is archived.
+### 7.5 Partitioning, indexes, retention
 - `mop_price_candidate`, `mop_price_approved`: interval partition by `as_of_date` (monthly); local indexes on (`security_id`, `as_of_date`).
 - `mop_product_version`: no partitioning needed (slowly changing); index on (`security_id`, `is_current`).
 - Optimistic locking (`version`) on `mop_security_identifier`, `mop_price_approved`, `mop_case`.
@@ -197,34 +354,14 @@ See **ADR-005** for the rule applied to future record and activity types.
 
 ---
 
-## 6. Storage
-
-### 6.1 Object storage (raw files and extracts)
-An S3-compatible store (the firm's standard on-prem object storage or a cloud bucket; to confirm with infrastructure).
-
-| Bucket / prefix | Content | Retention |
+### 7.6 Storage (additions to Feature 1)
+| Prefix | Content | Retention |
 |---|---|---|
-| `mop-aip-inbound/{env}/{autorouteId}/{businessDate}/{cycle}/{fileName}` | Records Output files, byte-for-byte, plus a `.sha256` file | Hot 1 year; then the archive tier with object lock (spec §16) |
-| `mop-srpm-outbound/{env}/{type}/{businessDate}/{extractId}.csv` | File-adapter extracts sent to SRPM, with control trailer | Same as above |
-| `mop-archive/…` | Case bundles (spec §16) | 6 years WORM (assumption A9) |
+| `mop-srpm-outbound/{env}/{type}/{businessDate}/{extractId}.csv` | File-adapter extracts sent to SRPM, with control trailer | Hot 1 year, then archive tier (spec §16) |
 
-- Server-side encryption with firm-managed keys; no public access; access by service identity only.
-- In lower environments, a MinIO container stands in for object storage.
+Curated and decisioned data for product and price is under 3 GB in the first year.
 
-### 6.2 Oracle
-Schema `MOP` (app data) and `MOP_BATCH` (Spring Batch metadata). Oracle Free 23ai container for local and CI testing (Testcontainers). Flyway migrations from `specs/db/migrations`.
-
-### 6.3 Sizing (first year, estimate)
-| Store | Estimate |
-|---|---|
-| Raw files | ~5-50 MB/day → ≤ 15 GB/year |
-| `mop_aip_record` (90-day window) | ≤ 5 GB |
-| Curated product + price (1 year) | < 2 GB |
-| Gate tables for G4/G5 | < 1 GB |
-
----
-
-## 7. Security xref resolution
+## 8. Security xref resolution
 Order, run in J3 for every in-scope record:
 1. Active `mop_security_identifier` row for (`NSCC_SIN` or `SERIES_NSCC_SIN`, value) → firm `security_id`.
 2. Not found → `SrpmLookup` by NSCC id ⟦PLACEHOLDER-12⟧. If it returns a CUSIP/ISIN, create identifier rows with `source = SRPM_LOOKUP`, status ACTIVE.
@@ -235,7 +372,7 @@ The NSCC id is NSCC-assigned (NSCC is the AIP security master), so it is stable.
 
 ---
 
-## 8. SRPM integration
+## 9. SRPM integration
 
 Port:
 ```java
@@ -260,7 +397,7 @@ In every case, J6 read-back compares SRPM with `mop_price_approved` and current 
 
 ---
 
-## 9. Gate behaviour (summary)
+## 10. Gate behaviour (summary)
 Rules are as in `specs/rules/catalogue.yaml` (G4-01…08, G5-01…10) and the acceptance criteria in `specs/features/g4_*.feature`, `g5_*.feature`.
 
 | Case type | Created by | Default policy |
@@ -276,8 +413,8 @@ Rules are as in `specs/rules/catalogue.yaml` (G4-01…08, G5-01…10) and the ac
 
 ---
 
-## 10. API and UI (slice)
-API operations used (from `specs/openapi/mop-v1.yaml`): `listCases`, `getCase`, `claimCase`, `decideCase`, `searchSecurityXref`, `proposeSecurityXref`, `listPrices`, `getPriceCoverage`, `getPriceImpact`, `getDashboard`. To add: `GET /securities/{id}` (product versions, announcements, contacts, identifiers) and `GET /aip/files?date=`.
+## 11. API and UI (slice)
+API operations used (from `specs/openapi/mop-v1.yaml`): `listCases`, `getCase`, `claimCase`, `decideCase`, `searchSecurityXref`, `proposeSecurityXref`, `listPrices`, `getPriceCoverage`, `getPriceImpact`, `getDashboard`. To add: `GET /securities/{id}` (product versions, announcements, contacts, identifiers).
 
 | Screen | Purpose |
 |---|---|
@@ -286,43 +423,42 @@ API operations used (from `specs/openapi/mop-v1.yaml`): `listCases`, `getCase`, 
 | Security xref | Search by any id, propose and approve mappings |
 | Price review grid | Today's candidates: prior price, % change, band, basis, corroboration, held market value; sorted by exposure |
 | Price coverage dashboard | % of held securities priced, stale/missing by age, minutes to cut-off |
-| AIP file monitor | Files per cycle, counts, control status, parse failures |
+| AIP file monitor (from Feature 1) | Adds parse-failure counts per file |
 
 ---
 
-## 11. Non-functional
+## 12. Non-functional
 | Area | Target |
 |---|---|
 | File to cases | < 5 min after file arrival |
 | Price release | Every approved price at SRPM before cut-off minus 15 min |
 | Restartability | Any job restartable from the last committed chunk |
-| Observability | Metrics: files received per cycle, records landed / curated / failed per type, xref unresolved count, price coverage %, auto-approve rate, SRPM release lag, read-back mismatches. OpenTelemetry traces J1→J4 |
+| Observability | Metrics: files received per cycle, records landed / curated / failed per type, xref unresolved count, price coverage %, auto-approve rate, SRPM release lag, read-back mismatches. OpenTelemetry traces J3→J4 |
 | Security | Service identities for SFTP, object storage, SRPM; secrets in vault; OIDC for UI; maker ≠ checker |
 
 ---
 
-## 12. Testing
+## 13. Testing
 - **Parser**: golden-file tests per record type from PSE files ⟦once available⟧; until then, synthetic fixtures generated from the layout YAML.
-- **Batch**: `@SpringBatchTest` for J1-J5 with Testcontainers (Oracle Free, MinIO, SFTP).
+- **Batch**: `@SpringBatchTest` for J3-J7 with Testcontainers (Oracle Free), reading landed fixtures produced by Feature 1.
 - **Gates**: Cucumber runs `specs/features/g4_product_announcement.feature` and `g5_pricing.feature`.
 - **SRPM**: contract tests per adapter against an SRPM stub (WireMock / embedded Kafka / file drop).
 - **Shadow run**: 2 weeks comparing MOP approved prices with what SRPM holds today (spec §13 Phase 2).
 
 ---
 
-## 13. Delivery (this slice, about 10-12 weeks)
+## 14. Delivery (about 8 weeks after Feature 1)
 | Sprint (2 wks) | Deliverable |
 |---|---|
-| S1 | Repo modules, Oracle + MinIO + SFTP in docker-compose, Flyway V1/V2, J1 Fetch + J2 Land with file control, AIP file monitor screen |
-| S2 | Layout registry + generic parser, 061/062/063 mappers, security + identifier tables, SRPM lookup stub, XREF case and screen |
-| S3 | G4 checks, product versions and diff, announcement calendar, SRPM product adapter (first chosen path), J4 release |
-| S4 | 060 mapper, price candidates, G5 checks, golden-price rules, price review grid |
-| S5 | Coverage (J7), cut-off (J5), restatement impact, read-back (J6), shadow run starts |
-| S6 | Shadow-run fixes, auto-approve policy, UAT, production readiness |
+| F2-S1 | Layout registry entries and parser for 061/062/063, security + identifier tables, SRPM lookup stub, XREF case and screen; Flyway V3 |
+| F2-S2 | G4 checks, product versions and diff, announcement calendar, SRPM product adapter (first chosen path), J4 release |
+| F2-S3 | 060 parser, price candidates, G5 checks, golden-price rules, price review grid, J7 coverage, J5 cut-off |
+| F2-S4 | Restatement impact, J6 read-back, **2-week shadow run** vs SRPM, auto-approve policy, UAT |
 
-## 14. Open items
+## 15. Open items
 1. AIP layouts for 060-063 (PLACEHOLDER-09): blocks real parsing; synthetic fixtures until then.
 2. SRPM path and lookup (PLACEHOLDER-10/11/12).
-3. Valuation cut-off time (PLACEHOLDER-13) and how the held-securities list is obtained (Positions API, PLACEHOLDER-04, or SRPM).
-4. Object storage platform and the SFTP drop for the SRPM file adapter.
+3. Valuation cut-off time (PLACEHOLDER-13), and whether it falls before or after C98.
+4. How the held-securities list is obtained (Positions API, PLACEHOLDER-04, or SRPM).
 5. Series modelling in SRPM (separate products or children of the parent).
+6. Whether to back-fill history landed by Feature 1 before Feature 2 goes live.
