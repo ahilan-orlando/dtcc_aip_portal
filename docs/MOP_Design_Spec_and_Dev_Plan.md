@@ -3,8 +3,8 @@
 
 | | |
 |---|---|
-| Version | 0.2 (DRAFT for review): adds product and pricing gates (§18) |
-| Date | 24 Nov 2026 (v0.1), 28 Nov 2026 (v0.2) |
+| Version | 0.3 (DRAFT for review): v0.2 added product and pricing gates (§18); v0.3 re-sequences the plan to follow AIP record processing order (§13) |
+| Date | 24 Nov 2026 (v0.1), 28 Nov 2026 (v0.2, v0.3) |
 | Audience | Operations (ALT Ops / Middle Office), Engineering, Architecture, Compliance |
 | Companion | `MOP_Component_Diagram.drawio` (same folder) |
 | Status of inputs | AIP: based on DTCC AIP Transaction Flow PDFs (aip124, 2026-01-09) and Output Schedule (aip119, 2026-01-19). **CAIS order format, internal Pending Orders API and Positions API are NOT yet supplied** and appear as clearly marked `⟦PLACEHOLDER⟧` sections. |
@@ -267,7 +267,7 @@ Checks are **data-driven** (rule id, gate, applicability, severity `BLOCK` / `WA
 
 ### 7.4 Matching strategy (AIP activity ↔ Trade Order)
 Ordered, first hit wins; every match stores `match_method` and `confidence`:
-1. **Exact control number**: AIP Control Number = stored `aipControlNumber` on the lifecycle (requires A2).
+1. **Exact control number**: AIP Control Number = stored `aipControlNumber` on the lifecycle (requires A2). Per the DTCC AIP Best Practice Guide, the Activity (050) Related Control Number should carry the Control Number of the related Order, so 050s can be matched on it where funds follow the practice.
 2. **Exact business key**: firm account + NSCC Security Issue Number + order type + amount (to the cent) + trade date window.
 3. **Fuzzy**: account + security + type + amount within tolerance + date window ±N days → `confidence < 1`, always routed to manual review.
 4. Unmatched → `UNMATCHED_ACTIVITY` exception case (Ops can link manually; manual links are audited and become a learning signal for rule tuning).
@@ -311,7 +311,7 @@ Audit tables are insert-only (revoke UPDATE/DELETE from the app role); consider 
 
 ### 9.2 AIP SFTP → MOP (G2, G3)
 Two options; **recommendation: Option A**.
-- **Option A (recommended): MOP owns AIP ingestion.** Spring Batch job polls SFTP per cycle (schedule from `MOP_AIP_CALENDAR`, ~10 min after each cycle time), fetches 0046 / 0076 / 1540 files, validates control totals, parses fixed-format records ⟦PLACEHOLDER-09: AIP Data Dictionary record layouts — not included in the supplied PDFs⟧, persists, and drives G2/G3. The existing completion logic is invoked by MOP on release (re-used as a library or called as a service).
+- **Option A (recommended): MOP owns AIP ingestion.** Built in Phase 1 for all record types, because product and price gates come first (§13). Spring Batch job polls SFTP per cycle (schedule from `MOP_AIP_CALENDAR`, ~10 min after each cycle time), fetches 0046 / 0076 / 1540 files, validates control totals, parses fixed-format records ⟦PLACEHOLDER-09: AIP Data Dictionary record layouts — not included in the supplied PDFs⟧, persists, and drives G2/G3. The existing completion logic is invoked by MOP on release (re-used as a library or called as a service).
 - **Option B (lower change, interim):** existing parser keeps parsing but writes to a MOP staging feed instead of completing; completion batch only processes records with a MOP `RELEASED` flag. Faster to start, but leaves two parsers' semantics to keep in sync.
 
 ### 9.3 MOP → AIP Firm Input (054/055)
@@ -441,18 +441,26 @@ Feature: Approving a response-required capital call activity
 
 Assumed team: 1 tech lead/architect, 3 Java engineers, 1-2 React engineers, 1 QA automation, 1 BA/Ops SME (part-time Ops lead for UAT), 0.5 DevOps. Two-week sprints. Durations are estimates to be re-baselined after Phase 0 when the placeholders are filled.
 
-| Phase | Weeks | Spec deliverables (done first) | Build deliverables | Exit criteria |
-|---|---|---|---|---|
-| **0. Discovery & spec baseline** | 1-2 | Fill ⟦PLACEHOLDER-01…09⟧; canonical schemas v0; ADR-01 modular monolith, ADR-02 React, ADR-03 AIP ingestion option A/B, ADR-04 no BPM engine; rule catalogue v0 with Ops; confirm assumptions A1-A10 | Repo, CI pipeline, Oracle schema v0, environments (DEV/SIT/UAT) | Signed-off scope, specs reviewed by Ops & Eng |
-| **1. Shadow single pane (read-only)** | 3-6 | `openapi` read endpoints; AIP record schemas 050/052/007/070; CAIS AsyncAPI | CAIS topic consumer (shadow), AIP SFTP ingest + parser + file control, Pending/Positions/B&R clients, lifecycle/golden record, matching v1, React: dashboard, queue, lifecycle timeline, search | Ops uses it daily; match rate and data-quality baseline measured; **no change to production flow** |
-| **2. G1 Order Intake Gate** | 7-10 | G1 rules, decision API, `mop.order.released` contract, features FR-10…15, FR-40/41 | Checks, maker-checker, outbox release, re-point Trade Order consumer behind dial; kill-switch | Parallel run 2 weeks in `BYPASS` with 0 diffs, then `MANUAL` in prod |
-| **3. G2 Activity & Settlement Gate** | 11-16 | G2 rules, 054/055 layouts, SLA rules from AIP calendar, features FR-20…27 | Activity classification, settlement 070 view, B&R completion release, AIP firm-input writer, SLA engine & escalations | Parallel run vs existing parser; Ops sign-off; first live 054/055 in PSE then prod |
-| **4. G3 Position Recon Gate** | 17-19 | G3 rules, features FR-30…32 | 052 vs internal vs B&R recon, break workflow, projected position | Daily recon live, breaks aged & owned |
-| **5. Hardening & policy tuning** | 20-22 | NFR specs, reports FR-45, notifications FR-46, archival & retention spec (§16) | Performance, DR test, observability dashboards, `AUTO_IF_CLEAN` enabled for agreed low-risk types | Go-live readiness review; audit/compliance sign-off |
-| **P. Product & Pricing (G4, G5, xref)** | see §18.8 | §18 specs | §18 build | §18.8 |
-| **6. Vendor-readiness** | 23-25 (can overlap) | Partner API profile (scopes, webhooks), sandbox data spec | mTLS/OAuth client-credentials, delegation model, webhook dispatcher, sandbox env | External contract test suite passes against sandbox |
+**v0.3 sequencing: reference data first (product → price → position/activity → orders).** This follows the order in which AIP itself processes record groups (DTCC AIP Implementation Guide, "Processing Orders of Records"): **Group 1** Security General Profile (061) → **Group 2** Security Announcement (062) and Security Contact (063) → **Group 3** Position (052), Valuation (060) and Activity (050) → **Group 4** Orders (001/002). Each group must finish processing before the next starts. AIP also rejects later records for a fund with no active Security Contact (reject 0542) and validates orders against the 061/062 repositories. So a security that is not set up and priced correctly will break every gate after it. The portal is built in the same order.
 
-Critical path: Phase 0 placeholders → AIP record layouts (parser) → G2. Start the AIP parser work in Phase 1 using PSE files even before CAIS specs arrive.
+| Phase | Weeks | AIP group | Spec deliverables (done first) | Build deliverables | Exit criteria |
+|---|---|---|---|---|---|
+| **0. Discovery & spec baseline** | 1-2 | n/a | Fill ⟦PLACEHOLDER-01…13⟧ (priority: 09 AIP layouts, 10-12 SRPM and xref, 13 cut-off); canonical schemas v0; ADR-01…04; rule catalogue v0 with Ops; confirm assumptions A1-A15 | Repo, CI pipeline, Oracle schema v0 + V2, environments (DEV/SIT/UAT) | Signed-off scope; specs reviewed by Ops & Eng |
+| **1. Foundation + security xref + G4 Product & Announcement** | 3-7 | 1-2 | AIP record schemas 061/062/063 (+ 050/052/060/070 for parsing); xref rules; G4 rules; SRPM product interface (PLACEHOLDER-10) | Platform skeleton (case/workflow, decision API, audit, outbox, maker-checker); **AIP SFTP ingest + parser + file control for all record types**; security xref with SRPM lookup and manual mapping; G4 diffs and SRPM product publish; React shell (queues, case detail, xref screen); **read-only view of all other AIP records from day one** | ≥ 99 % of AIP ids in PSE files translate; new and changed products and windows reach SRPM only through G4 |
+| **2. G5 Pricing gate** | 8-12 | 3 (060) | 060 layout; G5 rules; tolerance bands; golden-price rules; SRPM pricing interface (PLACEHOLDER-11); cut-off (PLACEHOLDER-13) | Price candidates, checks, review grid, coverage dashboard, restatement impact; **2 weeks shadow** vs prices SRPM holds today; then the SRPM pricing adapter, read-back recon, cut-off/stale policy; auto-approve for clean actual NAVs | Approved prices drive daily valuation; price coverage and staleness KPIs live |
+| **3. G3 Position Recon gate** | 13-15 | 3 (052) | G3 rules, features FR-30…32 | 052 vs internal vs B&R recon, **valued with G5 approved prices**, break workflow, projected position | Daily recon live; breaks aged & owned |
+| **4. G2 Activity & Settlement gate** | 16-21 | 3 (050) + settlement | G2 rules, 054/055 layouts, SLA rules from AIP calendar, features FR-20…27 | Activity classification, settlement 070 view, B&R completion release, AIP firm-input writer, SLA engine & escalations | Parallel run vs existing parser; first live 054/055 in PSE then prod |
+| **5. G1 Order Intake gate** | 22-25 | 4 (orders) | G1 rules, CAIS AsyncAPI (PLACEHOLDER-01), `mop.order.released`, features FR-10…15 | CAIS consumer, checks (incl. G1-05 against G4-approved windows), outbox release, re-point Trade Order consumer behind dial; kill-switch | Parallel run 2 weeks in `BYPASS` with 0 diffs, then `MANUAL` in prod |
+| **6. Hardening & policy tuning** | 26-28 | n/a | NFR specs, reports FR-45, notifications FR-46, archival & retention (§16) | Performance, DR test, observability, `AUTO_IF_CLEAN` for agreed low-risk types | Go-live readiness; audit/compliance sign-off |
+| **7. Vendor-readiness** | 27-30 (overlaps) | n/a | Partner API profile (scopes, webhooks), sandbox data spec | mTLS/OAuth client-credentials, delegation model, webhook dispatcher, sandbox env | External contract tests pass against sandbox |
+
+Why this order also helps delivery:
+- The CAIS order format (PLACEHOLDER-01) is still outstanding. Putting G1 last takes it off the critical path.
+- Every later gate keys on the translated security and the approved price, so building those first removes the most common cause of breaks in G2 and G3.
+- The AIP parser is built in Phase 1 for all record types, so Ops can see activity, positions and settlement read-only long before those gates go live.
+- The DTCC AIP Best Practice Guide says the Activity record's Related Control Number should carry the Control Number of the related Order. This helps the matching in §7.4 (assumption A2).
+
+Critical path: Phase 0 placeholders (AIP layouts, SRPM interfaces, xref source, cut-off) → Phase 1 parser + xref → Phase 2 pricing. Total about 28-30 weeks; first business value (controlled products and prices) at about week 12.
 
 ### 13.1 Key risks
 | Risk | Mitigation |
@@ -707,16 +715,7 @@ All three are driven from `MOP_RELEASE_OUTBOX` (§9.5), so release is idempotent
 New case types in `MOP_CASE`: `PRODUCT_NEW`, `PRODUCT_UPDATE`, `ANNOUNCEMENT`, `XREF_UNRESOLVED`, `PRICE`, `PRICE_STALE`, `PRICE_MISSING`, `PRICE_RESTATEMENT`. Archival (§16) applies the same way; approved prices are kept as evidence for statement values.
 
 ### 18.8 Plan impact
-The xref is needed by every gate, so it moves into Phase 1. Pricing is the most valuable new control and can run in parallel with G2.
-
-| Step | When | Specs first | Build | Exit |
-|---|---|---|---|---|
-| P1 Security xref | Phase 1 (weeks 3-6) | xref schema, resolution rules, PLACEHOLDER-12 | Xref table, SRPM lookup client, manual mapping with maker-checker, XREF cases | ≥ 99 % of AIP ids in PSE files translate |
-| P2 G5 Pricing gate (shadow) | Weeks 7-10, alongside G1 | 060 layout, G5 rules, tolerance bands, golden-price rules | 060 ingest, candidates, checks, review grid, coverage dashboard; **no SRPM release yet** | Two weeks of shadow prices compared with what SRPM holds today |
-| P3 G5 live + SRPM adapter | Weeks 11-14 | PLACEHOLDER-11, cut-off PLACEHOLDER-13 | One SRPM adapter (whichever path is agreed), read-back recon, cut-off/stale policy, restatement impact | Approved prices drive valuation; auto-approve for clean actual NAVs |
-| P4 G4 Product & Announcement | Weeks 15-17 | PLACEHOLDER-10, G4 rules | 061/062/063 ingest, diffs, SRPM product publish, link to G1-05 | New products and windows flow to SRPM only via approval |
-
-Adds about 4-5 weeks of effort; with parallel streams the end date moves by about 2-3 weeks.
+From v0.3, product and price come first in the plan (§13): security xref and G4 in Phase 1, G5 pricing in Phase 2. That puts them ahead of positions, activity and orders, matching the AIP processing groups.
 
 ### 18.9 Open questions for product and pricing
 1. Which SRPM path (file, API, Kafka) and who owns the SRPM side? (A12, PLACEHOLDER-10/11)
@@ -725,3 +724,8 @@ Adds about 4-5 weeks of effort; with parallel streams the end date moves by abou
 4. What is the daily valuation cut-off, and does SRPM or B&R apply the price to positions? (A15, PLACEHOLDER-13)
 5. Do series funds exist as separate SRPM products or roll up to the parent?
 6. Which tracked 061 fields should SRPM accept from AIP, and which stay owned by the product team?
+
+### Sources for v0.3 sequencing
+- DTCC, *AIP Implementation Guide v1*, "Processing Orders of Records" and "Input": https://www.dtcc.com/-/media/Files/Downloads/Investment-Product-Services/Wealth-Management-Services/AIP/AIP-Implementation-Guide-v1.pdf
+- DTCC, *AIP Best Practice Guide* (09/2024): https://www.dtcc.com/-/media/Files/Downloads/Investment-Product-Services/Wealth-Management-Services/AIP/AIP-Best-Practice-Guide-092024.pdf
+- DTCC AIP Transaction Flows supplied in the project (Security General Profile, Security Contact (reject 0542), Security Announcement)

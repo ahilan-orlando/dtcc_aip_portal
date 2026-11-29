@@ -41,6 +41,15 @@ Java 25 / Spring Boot (modular monolith) · Spring Batch · Kafka · Oracle · R
 ## Inputs still needed
 See [`specs/placeholders/README.md`](specs/placeholders/README.md): the CAIS order event format, the internal Pending Orders, Positions, Trade Order and B&R APIs, the DTCC AIP data dictionary record layouts, the SRPM product and pricing interfaces, the identifier translation source and the valuation cut-off.
 
+## Delivery order
+The build follows the AIP record processing groups, so reference data comes first (spec §13):
+
+1. Security xref + **G4 Product & Announcement** (AIP 061 / 062 / 063)
+2. **G5 Pricing** (AIP 060)
+3. **G3 Position Recon** (AIP 052, valued with approved prices)
+4. **G2 Activity & Settlement** (AIP 050 / 070)
+5. **G1 Order Intake** (CAIS orders)
+
 ## Next steps
-1. Fill in the placeholders and confirm the assumptions (spec §15).
-2. Phase 1: read-only "shadow" single pane (spec §13).
+1. Fill in the placeholders and confirm the assumptions (spec §15). Product and pricing inputs come first (PLACEHOLDER-09 to 13).
+2. Phase 1: platform foundation, AIP parser, security xref and G4.
