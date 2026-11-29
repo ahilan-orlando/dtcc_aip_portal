@@ -635,6 +635,7 @@ Rules:
 - One NSCC id maps to one CUSIP/ISIN at a time (effective-dated). Series ids map to the parent product unless SRPM models series separately (open question, A13).
 - Escrow → final-fund links (061 parent/child; 050 Types 64/67) are kept so positions and prices roll up correctly.
 - Matching in §7.4 and G3 recon use the translated firm id. The AIP id is stored alongside for audit.
+- **Ownership (v0.3 decision):** MOP owns the xref for now. The NSCC id is NSCC-assigned (NSCC acts as security master for AIP), so it is a stable industry key, not a fund-specific code. Every outbound product and price message to SRPM therefore **carries the NSCC Security Issue Number, Series NSCC Security Issue Number and Parent NSCC Security Issue Number** as informational fields. SRPM can adopt them as extended attributes when it chooses. If it does, the xref can switch to reading from SRPM (SRPM_LOOKUP) with no change to the gates.
 
 ### 18.4 Gate G4: Product & Announcement
 Flow: AIP 061/062/063 ingested (Records Output 0046) → xref resolve → diff against the current SRPM product → checks → Ops review → release to SRPM.
@@ -700,7 +701,7 @@ The SRPM path is not decided (A12). MOP publishes product and price **once, in o
 | **API call** | REST call per item or batch, with `Idempotency-Key` | Synchronous response; retries via the outbox |
 | **Kafka event** | `mop.product.released`, `mop.price.released` (CloudEvents, schema registry) | SRPM ack topic, or read-back reconcile |
 
-All three are driven from `MOP_RELEASE_OUTBOX` (§9.5), so release is idempotent and auditable whichever adapter is used. A daily **SRPM read-back reconciliation** confirms that SRPM holds the approved price and product values, and opens a case on mismatch. Canonical payloads: `schemas/canonical/product.json`, `price.json` ⟦to be mapped to SRPM fields once PLACEHOLDER-10/11 arrive⟧.
+All three are driven from `MOP_RELEASE_OUTBOX` (§9.5), so release is idempotent and auditable whichever adapter is used. A daily **SRPM read-back reconciliation** confirms that SRPM holds the approved price and product values, and opens a case on mismatch. Every payload includes the NSCC ids (§18.3) alongside CUSIP/ISIN/SRPM id. Canonical payloads: `schemas/canonical/product.json`, `price.json` ⟦to be mapped to SRPM fields once PLACEHOLDER-10/11 arrive⟧.
 
 ### 18.7 Data additions (Oracle)
 | Table | Purpose |

@@ -37,7 +37,20 @@ channels:
     address: mop.product.released
     description: Approved G4 product / announcement changes for SRPM (Kafka adapter option, spec §18.6; PLACEHOLDER-10).
     messages:
-      productReleased: {payload: {type: object, description: Canonical Product or Announcement, keyed by firm CUSIP/ISIN and SRPM id}}
+      productReleased:
+        payload:
+          type: object
+          description: Canonical Product or Announcement, keyed by firm CUSIP/ISIN and SRPM id. NSCC ids are informational, for SRPM to adopt as extended attributes when it chooses (spec §18.3).
+          properties:
+            securityId: {type: string}
+            isin: {type: string}
+            srpmProductId: {type: string}
+            nsccSecurityIssueNo: {type: string, minLength: 16, maxLength: 16}
+            seriesNsccSecurityIssueNo: {type: string, minLength: 16, maxLength: 16}
+            parentNsccSecurityIssueNo: {type: string, minLength: 16, maxLength: 16}
+            changeType: {type: string, enum: [PRODUCT_NEW, PRODUCT_UPDATE, ANNOUNCEMENT]}
+            attributes: {type: object}
+            mopDecisionId: {type: string}
   priceReleased:
     address: mop.price.released
     description: Approved G5 prices for SRPM (Kafka adapter option; PLACEHOLDER-11). Key = securityId, so prices for one security stay in order.
@@ -49,6 +62,8 @@ channels:
             securityId: {type: string}
             isin: {type: string}
             srpmProductId: {type: string}
+            nsccSecurityIssueNo: {type: string, minLength: 16, maxLength: 16, description: Informational for SRPM}
+            seriesNsccSecurityIssueNo: {type: string, minLength: 16, maxLength: 16, description: Informational for SRPM}
             asOfDate: {type: string, format: date}
             priceType: {type: string, enum: [NAV, GNAV, HNAV]}
             value: {type: number}
