@@ -23,6 +23,7 @@ docs/
   MOP_Design_Spec_and_Dev_Plan.md   design spec, dev plan, archival, scale path
   diagrams/MOP_Component_Diagram.drawio
   adr/                              architecture decision records
+  tdd/TDD-001-Product-Announcement-and-Pricing.md   technical design for the first slice
 specs/
   openapi/mop-v1.yaml               Gate Decision API (public contract for UI and future vendor)
   asyncapi/mop-events.yaml          inbound CAIS + outbound MOP events

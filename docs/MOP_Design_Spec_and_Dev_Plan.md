@@ -704,6 +704,9 @@ The SRPM path is not decided (A12). MOP publishes product and price **once, in o
 All three are driven from `MOP_RELEASE_OUTBOX` (§9.5), so release is idempotent and auditable whichever adapter is used. A daily **SRPM read-back reconciliation** confirms that SRPM holds the approved price and product values, and opens a case on mismatch. Every payload includes the NSCC ids (§18.3) alongside CUSIP/ISIN/SRPM id. Canonical payloads: `schemas/canonical/product.json`, `price.json` ⟦to be mapped to SRPM fields once PLACEHOLDER-10/11 arrive⟧.
 
 ### 18.7 Data additions (Oracle)
+
+> Superseded in detail by **TDD-001** §5 and **ADR-005**: AIP records are landed in one generic table, then curated into purpose-built tables. The xref is held as an identifier table (`mop_security_identifier`) rather than the column-per-id layout below. The table below is kept as the logical view.
+
 | Table | Purpose |
 |---|---|
 | `MOP_SECURITY_XREF` | Identifier translation (§18.3) |
