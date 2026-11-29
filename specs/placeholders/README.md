@@ -12,4 +12,8 @@ Each item matches a `⟦PLACEHOLDER-xx⟧` marker in `docs/MOP_Design_Spec_and_D
 | 06 | CAIS write-back / notification API (if any) | `specs/external/cais-writeback.yaml` | Pending |
 | 07 | Investor eligibility / suitability data source | TBD | Pending |
 | 08 | Cash / funding availability source | TBD | Pending |
-| 09 | DTCC AIP Data Dictionary record layouts (050, 052, 007, 070-072, 054, 055) | `specs/schemas/aip/` | Pending |
+| 09 | DTCC AIP Data Dictionary record layouts (050, 052, 007, 070-072, 054, 055, 060, 061, 062, 063, 064) | `specs/schemas/aip/` | Pending |
+| 10 | SRPM product interface (file extract / API / Kafka) | `specs/external/srpm-product.*` | Pending |
+| 11 | SRPM pricing interface (file extract / API / Kafka) | `specs/external/srpm-pricing.*` | Pending |
+| 12 | Identifier translation source (NSCC Security Issue Number → CUSIP / ISIN) | `specs/external/security-master.*` | Pending |
+| 13 | Daily valuation batch schedule and price cut-off time | `specs/rules/catalogue.yaml` (G5 params) | Pending |

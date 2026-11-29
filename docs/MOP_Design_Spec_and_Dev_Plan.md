@@ -3,8 +3,8 @@
 
 | | |
 |---|---|
-| Version | 0.1 (DRAFT for review) |
-| Date | 24 Nov 2026 |
+| Version | 0.2 (DRAFT for review): adds product and pricing gates (§18) |
+| Date | 24 Nov 2026 (v0.1), 28 Nov 2026 (v0.2) |
 | Audience | Operations (ALT Ops / Middle Office), Engineering, Architecture, Compliance |
 | Companion | `MOP_Component_Diagram.drawio` (same folder) |
 | Status of inputs | AIP: based on DTCC AIP Transaction Flow PDFs (aip124, 2026-01-09) and Output Schedule (aip119, 2026-01-19). **CAIS order format, internal Pending Orders API and Positions API are NOT yet supplied** and appear as clearly marked `⟦PLACEHOLDER⟧` sections. |
@@ -27,6 +27,8 @@ Operations has no point in this chain where they can *see* the whole picture and
 | **G1 – Order Intake Gate** | CAIS order events (create / cancel / NIGO) and the Trade Order creation API | creation / cancellation / NIGO-handling of the pending Trade Order |
 | **G2 – Activity & Settlement Gate** | AIP Activity (050) / Confirmation (007) records and order completion in B&R | completion of the order in B&R (books, confirms) and, where AIP requires it, our AIP response (054 Acknowledge / 055 Reject) |
 | **G3 – Position Reconciliation Gate** | AIP Position (052) and internal Positions / B&R | acceptance of the fund-reported position, or a break ticket |
+| **G4 – Product & Announcement Gate** (v0.2, §18) | AIP Security General Profile (061), Security Announcement (062), Security Contact (063) and the firm product catalog **SRPM** (S&P) | product create/update and offering-window publication to SRPM |
+| **G5 – Pricing Gate** (v0.2, §18) | AIP Valuation (060) and other price evidence, and SRPM pricing | the **approved daily price (NAV)** used for position valuation |
 
 Design principles:
 
@@ -447,6 +449,7 @@ Assumed team: 1 tech lead/architect, 3 Java engineers, 1-2 React engineers, 1 QA
 | **3. G2 Activity & Settlement Gate** | 11-16 | G2 rules, 054/055 layouts, SLA rules from AIP calendar, features FR-20…27 | Activity classification, settlement 070 view, B&R completion release, AIP firm-input writer, SLA engine & escalations | Parallel run vs existing parser; Ops sign-off; first live 054/055 in PSE then prod |
 | **4. G3 Position Recon Gate** | 17-19 | G3 rules, features FR-30…32 | 052 vs internal vs B&R recon, break workflow, projected position | Daily recon live, breaks aged & owned |
 | **5. Hardening & policy tuning** | 20-22 | NFR specs, reports FR-45, notifications FR-46, archival & retention spec (§16) | Performance, DR test, observability dashboards, `AUTO_IF_CLEAN` enabled for agreed low-risk types | Go-live readiness review; audit/compliance sign-off |
+| **P. Product & Pricing (G4, G5, xref)** | see §18.8 | §18 specs | §18 build | §18.8 |
 | **6. Vendor-readiness** | 23-25 (can overlap) | Partner API profile (scopes, webhooks), sandbox data spec | mTLS/OAuth client-credentials, delegation model, webhook dispatcher, sandbox env | External contract test suite passes against sandbox |
 
 Critical path: Phase 0 placeholders → AIP record layouts (parser) → G2. Start the AIP parser work in Phase 1 using PSE files even before CAIS specs arrive.
@@ -482,6 +485,7 @@ Critical path: Phase 0 placeholders → AIP record layouts (parser) → G2. Star
 | 15 Draw.io component diagram | `MOP_Component_Diagram.drawio` |
 | Follow-up: archival / retention | §16 |
 | Follow-up: scale to 20k-50k/day | §17 |
+| Follow-up: product announcements and pricing (SRPM), AIP-ID translation | §18 |
 
 ---
 
@@ -500,6 +504,10 @@ Critical path: Phase 0 placeholders → AIP record layouts (parser) → G2. Star
 | A9 | Retention period, immutability and on-line window for MOP decisions/audit/snapshots (working assumption: 90 days to 1 year on-line in Oracle; 6 years WORM, first 2 easily accessible, per SEC 17a-4). **To be confirmed with Compliance.** | Archive design (§16), storage sizing, legal-hold process |
 | A10 | Positions API returns real-time intraday positions including pending trades, or settled only | G1-06 and G3 projection logic |
 | A11 | Volume could grow to 20k-50k transactions/day | Scale path (§17) must stay open in Phase 0-5 design choices |
+| A12 | SRPM can take product and price updates by **one of**: a file extract, an API call or a Kafka event (path not yet agreed). MOP supports all three behind one outbound port. | SRPM adapter choice (§18.6) |
+| A13 | AIP's 16-byte NSCC Security Issue Number does not carry the firm CUSIP/ISIN; a translation (xref) is needed, seeded from SRPM/security master and maintained by Ops | Every gate that keys on security (G1-G5) |
+| A14 | AIP 060 Valuation is the primary NAV source for AIP-serviced ALT products; other vendors (if any) are secondary | Golden-price rules (§18.5) |
+| A15 | Daily valuation in B&R reads the price SRPM holds at cut-off; if no new approved price, prior price carries forward with a stale flag | G5 cut-off policy |
 
 ### Placeholders to be supplied
 | ID | Item |
@@ -512,7 +520,11 @@ Critical path: Phase 0 placeholders → AIP record layouts (parser) → G2. Star
 | PLACEHOLDER-06 | CAIS write-back / notification API (if any) |
 | PLACEHOLDER-07 | Investor eligibility / suitability data source |
 | PLACEHOLDER-08 | Cash / funding availability source |
-| PLACEHOLDER-09 | DTCC AIP Data Dictionary record layouts (field positions for 050, 052, 007, 070-072, 054, 055) |
+| PLACEHOLDER-09 | DTCC AIP Data Dictionary record layouts (field positions for 050, 052, 007, 070-072, 054, 055; also 060, 061, 062, 063, 064) |
+| PLACEHOLDER-10 | SRPM product interface (file extract / API / Kafka): product create/update, offering windows, acknowledgement |
+| PLACEHOLDER-11 | SRPM pricing interface (file extract / API / Kafka): price load, price status, acknowledgement |
+| PLACEHOLDER-12 | Identifier translation source: SRPM or security-master lookup from NSCC Security Issue Number to firm CUSIP / ISIN |
+| PLACEHOLDER-13 | Daily valuation batch schedule and price cut-off time |
 
 ---
 
@@ -584,3 +596,132 @@ The v1 design targets 1-2k/day with 10x headroom. If volumes grow to **20k-50k/d
 | **Enrichment** | Live API call per case with short cache | Bulk / batched lookups (positions per account set), larger cache, rate limits agreed with internal API owners; pre-fetch per AIP file |
 
 Suggested trigger points: start the scale-path work when sustained volume exceeds ~5k/day, or when manual queue age exceeds the SLA for more than 5 business days in a month. Load test at 3x the forecast peak (whole AIP cycle file + CAIS burst at once) before each step up.
+
+---
+
+## 18. Product announcements and pricing (v0.2 extension)
+
+### 18.1 Why
+AIP carries more than orders. Funds also use it to publish **what the product is** (061 Security General Profile), **when it can be traded** (062 Security Announcement: subscription, redemption/tender, distribution, capital call, series creation/roll-up windows) and **what it is worth** (060 Valuation: NAV, GNAV and/or HNAV, flagged actual or estimated). The firm manages products and prices in its product catalog, **SRPM** (S&P). Today there is no agreed path from AIP into SRPM.
+
+**Pricing is the key control.** The price SRPM holds drives the daily valuation of every ALT position. A wrong, stale or mis-mapped NAV mis-states client positions and statements across every account in that product. So pricing gets its own gate (G5), the same as orders.
+
+### 18.2 What AIP provides (from the supplied PDFs)
+| Record | What it carries `[AIP]` | MOP use |
+|---|---|---|
+| **061 Security General Profile** | Security-level information. NSCC acts as the security master and assigns a **16-byte NSCC Security Issue Number** that all later AIP records must use. Has a "Last Updated" field. Hedge-fund parent/escrow links (Sub-Type Eligible Indicator, Fund Sub-Type Indicator, Related Parent NSCC Security Issue Number). Security Types include 01 Hedge Fund, 02 Fund of Funds, 12 Registered Hedge Fund. | Create/update product in SRPM (G4); xref seed |
+| **062 Security Announcement** | Start/end of an open period by announcement type (subscription, redemption/tender offer, distribution, 14 = Capital Call, 24 = Series Creation, 25 = Series Roll-up). Orders are validated against it by AIP. | Offering windows to SRPM (G4); feeds G1-05 check |
+| **063 Security Contact** | Fund contact details by contact type (administrator, settlement, etc.) | Reference only (shown in UI, optional to SRPM) |
+| **060 Valuation** | NAV, GNAV and/or HNAV for a security, on the fund's schedule (daily, weekly, monthly), marked **actual or estimated**. Expected after redemptions/tenders when the value is not known at trade time. | Price candidate (G5) |
+| **064 Security Request** (firm → fund) | Firm asks for a refreshed 061 / 062 / 063 (Request Type 01 / 02 / 03); 106 reminders; fund answers 065 or rejects 066 | Ops can request missing or stale reference data from the portal |
+| Other price evidence | 050 Type 74 Delayed NAV Purchase (final NAV, shares, money), 050 Type 09 Fund Price Adjustment, 052 Position (closing balance and quantity give an implied price) | Corroboration checks in G5 |
+
+### 18.3 Identifier translation (security xref)
+AIP identifies an ALT product by the 16-byte **NSCC Security Issue Number** (and a Series NSCC Security Issue Number for series funds). The firm keys products by **internal CUSIP** and/or **ISIN** and the **SRPM product id**. MOP owns a translation table, and every gate goes through it.
+
+`MOP_SECURITY_XREF`: `xref_id`, `nscc_security_issue_no` (16), `series_nscc_security_issue_no`, `parent_nscc_security_issue_no`, `cusip`, `isin`, `srpm_product_id`, `fund_name`, `security_type`, `status` (PROPOSED / ACTIVE / RETIRED), `source` (SRPM_LOOKUP / MANUAL / AIP_061), `effective_from`, `effective_to`, `version`.
+
+Rules:
+- **Resolution order**: active xref row → SRPM / security-master lookup ⟦PLACEHOLDER-12⟧ → **unresolved**.
+- Unresolved ids raise an **XREF case** (handled with G4). New mappings are entered by Ops with maker-checker, then the case is released. Records already held for that security (G1 to G5) are re-run when the mapping becomes ACTIVE.
+- One NSCC id maps to one CUSIP/ISIN at a time (effective-dated). Series ids map to the parent product unless SRPM models series separately (open question, A13).
+- Escrow → final-fund links (061 parent/child; 050 Types 64/67) are kept so positions and prices roll up correctly.
+- Matching in §7.4 and G3 recon use the translated firm id. The AIP id is stored alongside for audit.
+
+### 18.4 Gate G4: Product & Announcement
+Flow: AIP 061/062/063 ingested (Records Output 0046) → xref resolve → diff against the current SRPM product → checks → Ops review → release to SRPM.
+
+| Case type | Trigger |
+|---|---|
+| `PRODUCT_NEW` | 061 for an NSCC id not yet in SRPM |
+| `PRODUCT_UPDATE` | 061 with a newer "Last Updated" and a change in a tracked field |
+| `ANNOUNCEMENT` | 062 new, updated or deleted (incl. series creation 24, roll-up 25, capital call 14) |
+| `XREF_UNRESOLVED` | Any AIP record whose NSCC id cannot be translated |
+
+| ID | Check | Default |
+|---|---|---|
+| G4-01 | NSCC id translates to an active CUSIP/ISIN/SRPM id | BLOCK (opens XREF case) |
+| G4-02 | Field-level diff vs SRPM shown; changes to tracked fields (name, security type, currency, share class, parent/escrow link, minimums) need review | WARN |
+| G4-03 | Security type / sub-type consistent with SRPM product classification | WARN |
+| G4-04 | Escrow child has a valid, translated parent (061 Related Parent) | BLOCK |
+| G4-05 | Announcement dates valid: start ≤ end, settlement/trade dates inside the window, not in the past on receipt | BLOCK |
+| G4-06 | Announcement overlaps or conflicts with an existing active window of the same type | WARN |
+| G4-07 | Series creation / roll-up references an existing product and a unique series name | BLOCK |
+| G4-08 | Product is on the approved ALT shelf (new products may need a product-approval reference) ⟦PLACEHOLDER: product approval source⟧ | WARN |
+
+On approval: publish the product or announcement to SRPM (§18.6). Approved announcement windows also feed G1 check G1-05 (window open), so a CAIS order outside an approved window shows up at intake.
+
+### 18.5 Gate G5: Pricing (key control)
+Flow: AIP 060 (each Records Output cycle) and other evidence → xref resolve → build the **price candidate** per security and as-of date → checks → Ops review (or policy auto-approve) → release the **approved price** to SRPM before the valuation cut-off ⟦PLACEHOLDER-13⟧ → SRPM/B&R value positions.
+
+**Golden-price rules** (configurable per product):
+1. One approved price per security per as-of date per price type (NAV; GNAV/HNAV stored as supporting data unless the product values on them).
+2. Source priority: AIP 060 *actual* → AIP 060 *estimated* (flagged) → other configured vendor (if any, A14) → carry-forward of the last approved price (flagged STALE).
+3. A later **actual** replaces an earlier **estimated** for the same as-of date. This is a restatement and goes to review.
+4. A price for a past as-of date (back-dated correction) is a restatement: it needs checker approval and shows its valuation impact first.
+
+| ID | Check | Default |
+|---|---|---|
+| G5-01 | NSCC id translates to active CUSIP/ISIN/SRPM id | BLOCK |
+| G5-02 | Day-over-day (or period-over-period) move within tolerance band for the product type (e.g. ±3 % daily-priced NTR/BDC, ±10 % monthly hedge fund, configurable) | BLOCK above band |
+| G5-03 | Price is positive, currency matches product, precision within limits | BLOCK |
+| G5-04 | Staleness: no new price within the product's expected frequency (daily / weekly / monthly from 060 schedule or SRPM) | Opens `PRICE_STALE` case |
+| G5-05 | Estimated price flagged; policy decides whether estimated prices can be released | WARN |
+| G5-06 | Corroboration: implied price from latest 052 (value ÷ quantity) and any 050 Type 74 / 09 NAV for the same date agree within tolerance | WARN |
+| G5-07 | Restatement / back-dated price: compute impact (accounts × Δ market value) before approval | BLOCK until checker |
+| G5-08 | Held but unpriced: securities with open positions (Positions API) and no approved price for today | Opens `PRICE_MISSING` case, dashboard KPI |
+| G5-09 | Duplicate price (same security, date, type, value) | Auto-close, INFO |
+| G5-10 | Price moves the product's total firm-wide market value by more than a set amount (e.g. $X m) | Checker required |
+
+Ops screens for pricing:
+- **Price review grid**: today's candidates with prior price, % change, source, actual/estimated flag, corroboration result and held market value (from positions) so the biggest exposures are worked first.
+- **Price history chart** per security (approved vs candidates, restatements marked).
+- **Coverage dashboard**: % of held ALT securities with an approved price for today, stale count by age, minutes to cut-off.
+- **Impact preview** for restatements: affected accounts and the change in market value.
+
+Cut-off policy (A15): at the valuation cut-off, any security without an approved price for today keeps its last approved price in SRPM with a **STALE** flag, and a supervisor alert is sent. Ops can still approve after cut-off; this is released as a correction for the next valuation run.
+
+G5 is the strongest candidate for `AUTO_IF_CLEAN`: a daily NAV from AIP that is *actual*, translated, within band and corroborated can be released automatically, so Ops only works the exceptions.
+
+### 18.6 SRPM integration (outbound port, three adapters)
+The SRPM path is not decided (A12). MOP publishes product and price **once, in one canonical form**, through an outbound port `SrpmPublisher` with three interchangeable adapters, selected by configuration per message type:
+
+| Adapter | How | Acknowledgement |
+|---|---|---|
+| **File extract** | Batch writes a delimited or fixed-format extract (products; prices) to an SFTP/shared drop at scheduled times and before the valuation cut-off; control trailer with counts and totals | SRPM ack/reject file, or MOP reconciles by reading back from SRPM |
+| **API call** | REST call per item or batch, with `Idempotency-Key` | Synchronous response; retries via the outbox |
+| **Kafka event** | `mop.product.released`, `mop.price.released` (CloudEvents, schema registry) | SRPM ack topic, or read-back reconcile |
+
+All three are driven from `MOP_RELEASE_OUTBOX` (§9.5), so release is idempotent and auditable whichever adapter is used. A daily **SRPM read-back reconciliation** confirms that SRPM holds the approved price and product values, and opens a case on mismatch. Canonical payloads: `schemas/canonical/product.json`, `price.json` ⟦to be mapped to SRPM fields once PLACEHOLDER-10/11 arrive⟧.
+
+### 18.7 Data additions (Oracle)
+| Table | Purpose |
+|---|---|
+| `MOP_SECURITY_XREF` | Identifier translation (§18.3) |
+| `MOP_PRODUCT_SNAPSHOT` | Parsed 061/063 and the SRPM view at decision time (for diffs) |
+| `MOP_ANNOUNCEMENT` | Parsed 062: type, start/end, trade/settle dates, restrictions, series name, status |
+| `MOP_PRICE_CANDIDATE` | Every inbound price: security, as-of date, price type (NAV/GNAV/HNAV), value, currency, actual/estimated, source, file id |
+| `MOP_PRICE_APPROVED` | One row per security × as-of date × price type, with status (APPROVED / STALE_CARRY_FORWARD / RESTATED), decision id, released-to-SRPM timestamp. Interval-partitioned by as-of date. |
+| `MOP_PRICE_TOLERANCE` | Bands by product type / security, versioned with maker-checker |
+
+New case types in `MOP_CASE`: `PRODUCT_NEW`, `PRODUCT_UPDATE`, `ANNOUNCEMENT`, `XREF_UNRESOLVED`, `PRICE`, `PRICE_STALE`, `PRICE_MISSING`, `PRICE_RESTATEMENT`. Archival (§16) applies the same way; approved prices are kept as evidence for statement values.
+
+### 18.8 Plan impact
+The xref is needed by every gate, so it moves into Phase 1. Pricing is the most valuable new control and can run in parallel with G2.
+
+| Step | When | Specs first | Build | Exit |
+|---|---|---|---|---|
+| P1 Security xref | Phase 1 (weeks 3-6) | xref schema, resolution rules, PLACEHOLDER-12 | Xref table, SRPM lookup client, manual mapping with maker-checker, XREF cases | ≥ 99 % of AIP ids in PSE files translate |
+| P2 G5 Pricing gate (shadow) | Weeks 7-10, alongside G1 | 060 layout, G5 rules, tolerance bands, golden-price rules | 060 ingest, candidates, checks, review grid, coverage dashboard; **no SRPM release yet** | Two weeks of shadow prices compared with what SRPM holds today |
+| P3 G5 live + SRPM adapter | Weeks 11-14 | PLACEHOLDER-11, cut-off PLACEHOLDER-13 | One SRPM adapter (whichever path is agreed), read-back recon, cut-off/stale policy, restatement impact | Approved prices drive valuation; auto-approve for clean actual NAVs |
+| P4 G4 Product & Announcement | Weeks 15-17 | PLACEHOLDER-10, G4 rules | 061/062/063 ingest, diffs, SRPM product publish, link to G1-05 | New products and windows flow to SRPM only via approval |
+
+Adds about 4-5 weeks of effort; with parallel streams the end date moves by about 2-3 weeks.
+
+### 18.9 Open questions for product and pricing
+1. Which SRPM path (file, API, Kafka) and who owns the SRPM side? (A12, PLACEHOLDER-10/11)
+2. Where does the NSCC id → CUSIP/ISIN translation live today, if anywhere? (A13, PLACEHOLDER-12)
+3. Are any ALT products priced from a source other than AIP 060? (A14)
+4. What is the daily valuation cut-off, and does SRPM or B&R apply the price to positions? (A15, PLACEHOLDER-13)
+5. Do series funds exist as separate SRPM products or roll up to the parent?
+6. Which tracked 061 fields should SRPM accept from AIP, and which stay owned by the product team?

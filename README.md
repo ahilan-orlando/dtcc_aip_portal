@@ -11,6 +11,10 @@ A middle-office gating portal for ALT orders. It gives Operations a single view 
 | **G1 Order Intake** | CAIS create / cancel / NIGO events | Pending Trade Order creation / cancellation |
 | **G2 Activity & Settlement** | AIP 050 / 007 / 070 records | B&R order completion; AIP 054 Ack / 055 Reject |
 | **G3 Position Recon** | AIP 052 vs internal Positions vs B&R | Accepted position or break ticket |
+| **G4 Product & Announcement** | AIP 061 / 062 / 063 vs SRPM product catalog | Product create/update and offering windows to SRPM |
+| **G5 Pricing** (key control) | AIP 060 Valuation + corroborating evidence | Approved daily NAV to SRPM, which drives position valuation |
+
+All gates key on the firm CUSIP / ISIN through a **security xref** that translates AIP's 16-byte NSCC Security Issue Number (spec §18.3).
 
 ## Repository layout
 
@@ -35,7 +39,7 @@ specs/
 Java 25 / Spring Boot (modular monolith) · Spring Batch · Kafka · Oracle · React + TypeScript.
 
 ## Inputs still needed
-See [`specs/placeholders/README.md`](specs/placeholders/README.md): the CAIS order event format, the internal Pending Orders, Positions, Trade Order and B&R APIs, and the DTCC AIP data dictionary record layouts.
+See [`specs/placeholders/README.md`](specs/placeholders/README.md): the CAIS order event format, the internal Pending Orders, Positions, Trade Order and B&R APIs, the DTCC AIP data dictionary record layouts, the SRPM product and pricing interfaces, the identifier translation source and the valuation cut-off.
 
 ## Next steps
 1. Fill in the placeholders and confirm the assumptions (spec §15).

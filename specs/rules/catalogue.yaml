@@ -30,3 +30,27 @@ rules:
   - {id: G3-03, gate: G3, name: Position on one side only, severity: BLOCK}
   - {id: G3-04, gate: G3, name: Break explained by open G2 case, severity: INFO, action: TAG_TIMING}
   - {id: G3-05, gate: G3, name: Escrow vs final fund position (64/67), severity: WARN}
+  # ---- G4 Product & Announcement (spec §18.4) ----
+  - {id: G4-01, gate: G4, name: NSCC Security Issue Number translates to active CUSIP/ISIN/SRPM id, severity: BLOCK, action: OPEN_XREF_CASE}
+  - {id: G4-02, gate: G4, name: Tracked-field diff vs SRPM requires review, severity: WARN, params: {trackedFields: [name, securityType, currency, shareClass, parentLink, minimumInvestment]}}
+  - {id: G4-03, gate: G4, name: Security type consistent with SRPM classification, severity: WARN}
+  - {id: G4-04, gate: G4, name: Escrow child has valid translated parent, severity: BLOCK}
+  - {id: G4-05, gate: G4, name: Announcement dates valid, severity: BLOCK}
+  - {id: G4-06, gate: G4, name: Announcement overlaps an active window of same type, severity: WARN}
+  - {id: G4-07, gate: G4, name: Series creation / roll-up references existing product and unique series name, severity: BLOCK}
+  - {id: G4-08, gate: G4, name: Product on approved ALT shelf, severity: WARN, placeholder: product-approval-source}
+  # ---- G5 Pricing (spec §18.5) ----
+  - {id: G5-01, gate: G5, name: NSCC Security Issue Number translates to active firm id, severity: BLOCK}
+  - id: G5-02
+    gate: G5
+    name: Price move within tolerance band
+    severity: BLOCK
+    params: {bandsPct: {DAILY_NTR_BDC: 3.0, WEEKLY: 5.0, MONTHLY_HEDGE_FUND: 10.0}}   # defaults for Ops to tune
+  - {id: G5-03, gate: G5, name: Price positive, currency and precision valid, severity: BLOCK}
+  - {id: G5-04, gate: G5, name: Price stale beyond expected frequency, severity: BLOCK, action: OPEN_PRICE_STALE_CASE}
+  - {id: G5-05, gate: G5, name: Estimated price flagged, severity: WARN}
+  - {id: G5-06, gate: G5, name: Corroborated by 052 implied price and 050 type 74 / 09, severity: WARN, params: {bpsTolerance: 50}}
+  - {id: G5-07, gate: G5, name: Restatement or back-dated price needs impact review, severity: BLOCK, checkerRequired: true}
+  - {id: G5-08, gate: G5, name: Held security has no approved price today, severity: BLOCK, action: OPEN_PRICE_MISSING_CASE}
+  - {id: G5-09, gate: G5, name: Duplicate price, severity: INFO, action: AUTO_CLOSE}
+  - {id: G5-10, gate: G5, name: Firm-wide market value impact above threshold, severity: WARN, checkerRequired: true, params: {mvImpactUsd: 5000000}}
